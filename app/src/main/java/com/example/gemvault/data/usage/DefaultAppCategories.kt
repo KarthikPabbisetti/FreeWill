@@ -41,7 +41,7 @@ object AppCategoryClassifier {
     )
 
     private val PRODUCTIVE_PACKAGES = setOf(
-        "com.example.gemvault",
+        "com.freewill.app",
         "digital.allen.study",
         "in.allen.allenapp",
         "com.allen.digital",
@@ -70,7 +70,7 @@ object AppCategoryClassifier {
     )
 
     private val ALWAYS_ALLOWED_PACKAGES = setOf(
-        "com.example.gemvault",
+        "com.freewill.app",
         "com.android.systemui",
         "com.android.server.telecom",
         "com.android.dialer",
@@ -115,7 +115,7 @@ object AppCategoryClassifier {
     )
 
     fun isStudyEssentialPackage(packageName: String): Boolean =
-        packageName != "com.example.gemvault" && packageName in PRODUCTIVE_PACKAGES
+        packageName != "com.freewill.app" && packageName in PRODUCTIVE_PACKAGES
 
     fun defaultStudyHomePackages(installedPackages: Set<String>): Set<String> =
         installedPackages

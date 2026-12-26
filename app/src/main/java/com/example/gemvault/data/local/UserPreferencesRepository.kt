@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -325,9 +326,46 @@ class UserPreferencesRepository(
         }
     }
 
+    val lastKillDismissedAtMs: Flow<Long> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { prefs -> prefs[Keys.LAST_KILL_DISMISSED_AT_MS] ?: 0L }
+
+    suspend fun setLastKillDismissedAtMs(timestampMs: Long) {
+        dataStore.edit { prefs ->
+            prefs[Keys.LAST_KILL_DISMISSED_AT_MS] = timestampMs.coerceAtLeast(0L)
+        }
+    }
+
+    suspend fun dismissRecentBackgroundKill(timestampMs: Long = System.currentTimeMillis()) {
+        setLastKillDismissedAtMs(timestampMs)
+    }
+
+    val oemChecklistAcknowledgedAtMs: Flow<Long> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { prefs -> prefs[Keys.OEM_CHECKLIST_ACKNOWLEDGED_AT_MS] ?: 0L }
+
+    suspend fun setOemChecklistAcknowledgedAtMs(timestampMs: Long) {
+        dataStore.edit { prefs ->
+            prefs[Keys.OEM_CHECKLIST_ACKNOWLEDGED_AT_MS] = timestampMs.coerceAtLeast(0L)
+        }
+    }
+
     suspend fun clearOemHealthConfirmations() {
         dataStore.edit { prefs ->
             prefs.remove(Keys.OEM_HEALTH_CONFIRMED_STEPS)
+            prefs.remove(Keys.OEM_CHECKLIST_ACKNOWLEDGED_AT_MS)
         }
     }
 
@@ -375,10 +413,12 @@ class UserPreferencesRepository(
         val APP_LIMIT_POLICIES_JSON = stringPreferencesKey("app_limit_policies_json")
         val SCHEDULE_POLICIES_JSON = stringPreferencesKey("schedule_policies_json")
         val OEM_HEALTH_CONFIRMED_STEPS = stringSetPreferencesKey("oem_health_confirmed_steps")
+        val LAST_KILL_DISMISSED_AT_MS = longPreferencesKey("last_kill_dismissed_at_ms")
+        val OEM_CHECKLIST_ACKNOWLEDGED_AT_MS = longPreferencesKey("oem_checklist_acknowledged_at_ms")
     }
 
     companion object {
-        const val MAX_ONBOARDING_STEP = 4
+        const val MAX_ONBOARDING_STEP = 1
 
         val EXAM_OPTIONS = listOf(
             "JEE",

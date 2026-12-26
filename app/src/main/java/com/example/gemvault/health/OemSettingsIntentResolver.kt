@@ -32,7 +32,7 @@ object OemSettingsIntentResolver {
     fun buildCandidateIntents(
         target: OemDeepLinkTarget,
         packageName: String,
-        appLabel: String = "GemVault",
+        appLabel: String = "Freewill",
         sdkInt: Int = Build.VERSION.SDK_INT
     ): List<IntentCandidate> {
         val packageUri = Uri.parse("package:$packageName")
@@ -285,11 +285,11 @@ object OemSettingsIntentResolver {
     fun launchTarget(
         context: Context,
         target: OemDeepLinkTarget,
-        appLabel: String = "GemVault"
+        appLabel: String = "Freewill"
     ): OemLaunchResult {
         if (target == OemDeepLinkTarget.MANUAL_RECENTS_LOCK) {
             return OemLaunchResult.ManualInstructionOnly(
-                "Lock GemVault manually in the Recent Apps switcher."
+                "Lock Freewill manually in the Recent Apps switcher."
             )
         }
         val candidates = buildCandidateIntents(

@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
                     viewModel.setStrictBlockUninstall(false)
                     Toast.makeText(
                         this,
-                        "Device Admin is required to block GemVault uninstall.",
+                        "Device Admin is required to block Freewill uninstall.",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -111,7 +111,7 @@ class MainActivity : ComponentActivity() {
                 viewModel.setStrictBlockUninstall(false)
                 Toast.makeText(
                     this,
-                    "Device Admin is required to block GemVault uninstall.",
+                    "Device Admin is required to block Freewill uninstall.",
                     Toast.LENGTH_SHORT
                 ).show()
             }

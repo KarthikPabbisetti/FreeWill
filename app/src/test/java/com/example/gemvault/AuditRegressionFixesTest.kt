@@ -275,7 +275,7 @@ class AuditRegressionFixesTest {
             assertTrue("Pre-existing user Detox timer must survive Focus stop", afterStopPreExisting.isActive)
             assertNull(db.focusSessionDao().getRunningSession())
 
-            // 2) Focus-owned YouTube Detox timer MUST cancel when Focus stops.
+            // 2) YouTube Study Mode is removed for v1.0: Focus no longer starts a Focus-owned YouTube Detox timer.
             DetoxTimerManager.cancelTimer(detoxStorage, DetoxTimerManager.Platform.YOUTUBE)
             val timerStart = coordinator.startSession(
                 FocusSessionConfig(
@@ -291,7 +291,7 @@ class AuditRegressionFixesTest {
                 bootCount = DetoxTimerManager.getCurrentBootCount(context),
                 persistCheckpoint = false
             )
-            assertTrue(ownedDuringFocus.isActive)
+            assertFalse(ownedDuringFocus.isActive)
 
             // Simulate 5h device sleep/doze before tick -> logged focus duration must clamp to 25m!
             ShadowSystemClock.advanceBy(Duration.ofHours(5))

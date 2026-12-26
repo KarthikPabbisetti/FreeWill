@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">GemVault</string>
+    <string name="app_name">Freewill</string>
     <string name="app_subtitle">Digital Detox &amp; Shorts/Reels Blocker</string>
     <string name="youtube_blocker_title">YouTube Shorts Blocker</string>
     <string name="instagram_blocker_title">Instagram Reels Blocker</string>
@@ -19,11 +19,11 @@
     <string name="start_timer">Start Timer</string>
     <string name="cancel_timer">Cancel Timer</string>
     <string name="accessibility_dialog_title">Accessibility Required</string>
-    <string name="accessibility_dialog_message">GemVault requires the Accessibility Service to monitor and block feeds. Please enable it in Settings.</string>
+    <string name="accessibility_dialog_message">Freewill requires the Accessibility Service to monitor and block feeds. Please enable it in Settings.</string>
     <string name="go_to_settings">Go to Settings</string>
-    <string name="device_admin_explanation">GemVault needs Device Admin to prevent uninstallation during strict detox.</string>
-    <string name="device_admin_description">Protects GemVault from being uninstalled while a Strict Mode detox timer is active.</string>
-    <string name="accessibility_service_description">Detects and blocks YouTube Shorts and Instagram Reels while your GemVault detox timer is active.</string>
+    <string name="device_admin_explanation">Freewill needs Device Admin to prevent uninstallation during strict detox.</string>
+    <string name="device_admin_description">Protects Freewill from being uninstalled while a Strict Mode detox timer is active.</string>
+    <string name="accessibility_service_description">Detects and blocks YouTube Shorts and Instagram Reels while your Freewill detox timer is active.</string>
     <string name="error_invalid_duration">Please select a duration greater than 0 minutes.</string>
     <string name="error_device_admin_required">Device Admin is required to start a Strict Mode timer.</string>
     <string name="widget_focus_streak_desc">Shows today\'s focus progress ring, active streak flame count, and a 1-tap Start Focus button.</string>

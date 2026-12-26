@@ -71,11 +71,13 @@ import com.example.gemvault.health.AccessibilityHealthState
 import com.example.gemvault.health.BackgroundRestrictionState
 import com.example.gemvault.health.OemDeepLinkTarget
 import com.example.gemvault.health.OemDetector
+import com.example.gemvault.health.OemFamily
 import com.example.gemvault.health.OemGuidedStep
 import com.example.gemvault.health.OemLaunchResult
 import com.example.gemvault.health.OemSettingsIntentResolver
 import com.example.gemvault.health.OemStepPriority
 import com.example.gemvault.health.OverallHealthLevel
+import com.example.gemvault.health.ServiceHealthDiagnostics
 import com.example.gemvault.ui.GemVaultAppUiState
 import com.example.gemvault.ui.theme.GemVaultCard
 import com.example.gemvault.ui.theme.GemVaultTheme
@@ -99,6 +101,7 @@ fun ServiceHealthScreen(
     onReleaseDeviceAdmin: () -> Unit,
     onRefreshHealth: () -> Unit = {},
     onToggleOemStepConfirmed: (stepId: String, confirmed: Boolean) -> Unit = { _, _ -> },
+    onDismissRecentKill: () -> Unit = {},
     onLaunchOemTarget: (OemGuidedStep) -> OemLaunchResult = { step ->
         OemLaunchResult.ManualInstructionOnly(step.manualPathHint)
     },
@@ -315,7 +318,7 @@ fun ServiceHealthScreen(
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "GemVault's Accessibility Service is ON in Android Settings, but your phone's system killed it in the background. Toggle GemVault OFF, then ON again to restore blocking.",
+                                text = "Freewill's Accessibility Service is ON in Android Settings, but your phone's system killed it in the background. Toggle Freewill OFF, then ON again to restore blocking.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textSecondary
                             )
@@ -371,7 +374,7 @@ fun ServiceHealthScreen(
                                 text = "If Accessibility is greyed out for a sideloaded install:\n" +
                                     "1. Open App Info below.\n" +
                                     "2. Tap the 3-dot menu (⋮) → Allow restricted settings.\n" +
-                                    "3. Return to Accessibility and enable GemVault.",
+                                    "3. Return to Accessibility and enable Freewill.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textSecondary
                             )
@@ -442,7 +445,14 @@ fun ServiceHealthScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textMuted
                             )
-                            if (!recentKill.description.isNullOrBlank()) {
+                            if (!recentKill.subtitle.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = recentKill.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary
+                                )
+                            } else if (!recentKill.description.isNullOrBlank()) {
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = recentKill.description,
@@ -450,12 +460,26 @@ fun ServiceHealthScreen(
                                     color = colors.textSecondary
                                 )
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Complete the ${oemProfile.displayName} checklist below to prevent future kills.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary
-                            )
+                            if (!recentKill.isSwipeUpClean) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Complete the ${oemProfile.displayName} checklist below to prevent future kills.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = onDismissRecentKill,
+                                shape = RoundedCornerShape(100.dp),
+                                border = BorderStroke(1.dp, colors.warningAmber.copy(alpha = 0.7f))
+                            ) {
+                                Text(
+                                    text = "Got it / Dismiss",
+                                    color = colors.warningAmber,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 }
@@ -670,15 +694,21 @@ fun ServiceHealthScreen(
 
                 // 7. OEM Reliability Checklist Card
                 item {
-                    val batteryUnrestricted = bgState == BackgroundRestrictionState.UNRESTRICTED
                     val managedByDeviceAdmin = snapshot?.isBatteryUnrestrictedByDeviceAdmin == true
                     val isStepAutoSatisfied: (OemGuidedStep) -> Boolean = { step ->
-                        !step.requiresManualConfirmation &&
-                            step.target == OemDeepLinkTarget.ANDROID_IGNORE_BATTERY_OPTIMIZATIONS &&
-                            batteryUnrestricted
+                        ServiceHealthDiagnostics.isOemStepAutoSatisfied(
+                            step = step,
+                            isIgnoringBatteryOptimizations = ignoringBattery,
+                            isBatteryUnrestrictedByDeviceAdmin = managedByDeviceAdmin
+                        )
                     }
                     val doneCount = oemProfile.steps.count { step ->
-                        step.id in confirmedStepIds || isStepAutoSatisfied(step)
+                        ServiceHealthDiagnostics.isOemStepSatisfied(
+                            step = step,
+                            confirmedOemStepIds = confirmedStepIds,
+                            isIgnoringBatteryOptimizations = ignoringBattery,
+                            isBatteryUnrestrictedByDeviceAdmin = managedByDeviceAdmin
+                        )
                     }
                     GemVaultCard(modifier = Modifier.fillMaxWidth()) {
                         Row(
@@ -746,17 +776,36 @@ fun ServiceHealthScreen(
                                 )
                             }
                             val autoSatisfied = isStepAutoSatisfied(step)
+                            val isLiveAutoCheck = ServiceHealthDiagnostics.isBatterySaverStep(step) &&
+                                !step.requiresManualConfirmation
+                            val manualNote = if (
+                                oemProfile.family == OemFamily.XIAOMI_HYPEROS_MIUI &&
+                                step.requiresManualConfirmation
+                            ) {
+                                if (step.target == OemDeepLinkTarget.MANUAL_RECENTS_LOCK) {
+                                    "MIUI doesn't let apps check this automatically — follow the steps above, then tick the box."
+                                } else {
+                                    "MIUI doesn't let apps check this automatically — tap Open Settings, enable it, then tick the box."
+                                }
+                            } else {
+                                null
+                            }
                             OemStepRow(
                                 step = step,
                                 isConfirmed = step.id in confirmedStepIds,
                                 isAutoSatisfied = autoSatisfied,
+                                isLiveAutoCheck = isLiveAutoCheck,
                                 autoSatisfiedNote = when {
-                                    autoSatisfied && managedByDeviceAdmin ->
+                                    autoSatisfied && managedByDeviceAdmin &&
+                                        step.target != OemDeepLinkTarget.XIAOMI_BATTERY_SAVER ->
                                         "Managed & locked by Device Admin — battery usage is already Unrestricted."
                                     autoSatisfied ->
-                                        "Already set to Unrestricted — no manual toggle needed."
+                                        "Detected automatically — Unrestricted Battery is enabled."
+                                    isLiveAutoCheck ->
+                                        "Updates automatically once you enable Unrestricted Battery in Settings."
                                     else -> null
                                 },
+                                manualConfirmationNote = manualNote,
                                 showExpandedHint = expandedManualStepId == step.id,
                                 onToggleConfirmed = { checked ->
                                     onToggleOemStepConfirmed(step.id, checked)
@@ -977,7 +1026,9 @@ private fun OemStepRow(
     step: OemGuidedStep,
     isConfirmed: Boolean,
     isAutoSatisfied: Boolean = false,
+    isLiveAutoCheck: Boolean = false,
     autoSatisfiedNote: String? = null,
+    manualConfirmationNote: String? = null,
     showExpandedHint: Boolean,
     onToggleConfirmed: (Boolean) -> Unit,
     onActionClick: () -> Unit
@@ -990,10 +1041,12 @@ private fun OemStepRow(
         else -> colors.textSecondary
     }
     val chipLabel = when {
-        isAutoSatisfied -> "Auto-satisfied"
+        isAutoSatisfied -> "Auto-checked"
         isCritical -> "Critical"
         else -> "Recommended"
     }
+    val checkboxChecked = if (isLiveAutoCheck) isAutoSatisfied else (isConfirmed || isAutoSatisfied)
+    val checkboxEnabled = !isLiveAutoCheck && !isAutoSatisfied
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -1001,9 +1054,9 @@ private fun OemStepRow(
             verticalAlignment = Alignment.Top
         ) {
             Checkbox(
-                checked = isConfirmed || isAutoSatisfied,
-                enabled = !isAutoSatisfied,
-                onCheckedChange = if (isAutoSatisfied) null else onToggleConfirmed,
+                checked = checkboxChecked,
+                enabled = checkboxEnabled,
+                onCheckedChange = if (checkboxEnabled) onToggleConfirmed else null,
                 colors = CheckboxDefaults.colors(
                     checkedColor = colors.primaryAccent,
                     uncheckedColor = colors.textMuted,
@@ -1045,6 +1098,14 @@ private fun OemStepRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = if (isAutoSatisfied) colors.primaryAccent else colors.textSecondary
                 )
+                if (!manualConfirmationNote.isNullOrBlank() && !isAutoSatisfied) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = manualConfirmationNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textMuted
+                    )
+                }
                 if (!isAutoSatisfied) {
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(

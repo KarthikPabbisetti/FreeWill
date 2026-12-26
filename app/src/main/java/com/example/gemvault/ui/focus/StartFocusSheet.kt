@@ -107,7 +107,6 @@ fun StartFocusSheet(
     onLauncherStateChange: (StartFocusLauncherState) -> Unit = {},
     ytShortsEnabled: Boolean = true,
     ytHomeFeedEnabled: Boolean = false,
-    ytStudyModeEnabled: Boolean = false,
     adultFilterEnabled: Boolean = false,
     browserStudyModeEnabled: Boolean = false,
     uninstallProtectionEnabled: Boolean = false,
@@ -123,7 +122,6 @@ fun StartFocusSheet(
     onBlockedPackagesChanged: (Set<String>) -> Unit,
     onToggleYtShorts: (Boolean) -> Unit = {},
     onToggleYtHomeFeed: (Boolean) -> Unit = {},
-    onToggleYtStudyMode: (Boolean) -> Unit = {},
     onToggleAdultFilter: (Boolean) -> Unit = {},
     onToggleBrowserStudyMode: (Boolean) -> Unit = {},
     onToggleUninstallProtectionPref: (Boolean) -> Unit = {},
@@ -138,11 +136,6 @@ fun StartFocusSheet(
     var localLauncherState by remember(launcherState) { mutableStateOf(launcherState) }
     var blockedPackages by remember(initialBlockedPackages) { mutableStateOf(initialBlockedPackages) }
     var allowedStudyPackages by remember(studyHomeAllowedPackages) { mutableStateOf(studyHomeAllowedPackages) }
-    val isYoutubeCompletelyBlocked = ShortsDetectionRules.YOUTUBE_PACKAGE in blockedPackages
-    val effectiveYtCompletelyBlocked = isYoutubeCompletelyBlocked && !localLauncherState.blockHomeScreen
-    var youtubeStudyMode by remember(ytStudyModeEnabled, effectiveYtCompletelyBlocked) {
-        mutableStateOf(ytStudyModeEnabled && !effectiveYtCompletelyBlocked)
-    }
     val effectiveStrictMode = localLauncherState.strictMode &&
         localLauncherState.selectedMode != FocusMode.STOPWATCH
     var uninstallProtection by remember(uninstallProtectionEnabled, hasDeviceAdmin, effectiveStrictMode) {
@@ -163,7 +156,7 @@ fun StartFocusSheet(
 
     val ultraFocus = UltraFocusConfig(
         strictMode = effectiveStrictMode,
-        youtubeStudyMode = youtubeStudyMode && !effectiveYtCompletelyBlocked,
+        youtubeStudyMode = false,
         uninstallProtection = uninstallProtection || effectiveStrictMode,
         blockNotifications = localLauncherState.blockNotifications,
         blockHomeScreen = localLauncherState.blockHomeScreen
@@ -176,7 +169,7 @@ fun StartFocusSheet(
             onStartFocus(
                 localLauncherState.toSessionConfig(
                     blockedPackages = blockedPackages,
-                    youtubeStudyMode = youtubeStudyMode && !effectiveYtCompletelyBlocked,
+                    youtubeStudyMode = false,
                     uninstallProtection = uninstallProtection || effectiveStrictMode,
                     allowedStudyPackages = allowedStudyPackages
                 )
@@ -490,27 +483,15 @@ fun StartFocusSheet(
             appCategories = appCategories,
             ytShortsEnabled = ytShortsEnabled,
             ytHomeFeedEnabled = ytHomeFeedEnabled,
-            ytStudyModeEnabled = ytStudyModeEnabled,
             adultFilterEnabled = adultFilterEnabled,
             browserStudyModeEnabled = browserStudyModeEnabled,
             onToggleYtShorts = onToggleYtShorts,
             onToggleYtHomeFeed = onToggleYtHomeFeed,
-            onToggleYtStudyMode = { enabled ->
-                onToggleYtStudyMode(enabled)
-                youtubeStudyMode = enabled
-            },
             onToggleAdultFilter = onToggleAdultFilter,
             onToggleBrowserStudyMode = onToggleBrowserStudyMode,
             onSelectionChanged = { updated ->
                 blockedPackages = updated
                 onBlockedPackagesChanged(updated)
-                if (ShortsDetectionRules.YOUTUBE_PACKAGE in updated &&
-                    youtubeStudyMode &&
-                    !localLauncherState.blockHomeScreen
-                ) {
-                    youtubeStudyMode = false
-                    onToggleYtStudyMode(false)
-                }
             },
             onDismiss = { showBlockedAppsPicker = false }
         )
@@ -529,21 +510,10 @@ fun StartFocusSheet(
                 allowedStudyPackages = updated
                 onStudyHomeAllowedPackagesChanged(updated)
             },
-            onUnblockYoutubeComplete = {
-                if (ShortsDetectionRules.YOUTUBE_PACKAGE in blockedPackages) {
-                    val next = blockedPackages - ShortsDetectionRules.YOUTUBE_PACKAGE
-                    blockedPackages = next
-                    onBlockedPackagesChanged(next)
-                }
-            },
             blockSplitScreen = blockSplitScreen,
             blockFloatingWindow = blockFloatingWindow,
             onBlockSplitScreenChange = onBlockSplitScreenChange,
             onBlockFloatingWindowChange = onBlockFloatingWindowChange,
-            onToggleYtStudyMode = { enabled ->
-                onToggleYtStudyMode(enabled)
-                youtubeStudyMode = enabled
-            },
             onToggleUninstallProtectionPref = { enabled ->
                 val safeEnabled = enabled && hasDeviceAdmin
                 onToggleUninstallProtectionPref(safeEnabled)
@@ -553,7 +523,6 @@ fun StartFocusSheet(
             onRequestDeviceAdmin = onRequestDeviceAdmin,
             onRequestAccessibility = onRequestAccessibility,
             onConfigChange = { updated ->
-                youtubeStudyMode = updated.youtubeStudyMode
                 uninstallProtection = updated.uninstallProtection
                 updateLauncher { current ->
                     current.copy(

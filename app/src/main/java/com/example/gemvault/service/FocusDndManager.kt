@@ -19,7 +19,7 @@ data class DndApplyResult(
 
 /**
  * Manages Do Not Disturb during focus sessions without clobbering user Bedtime/manual rules:
- * - **API 35+ (Android 15/16)**: Registers a dedicated [AutomaticZenRule] ("GemVault Focus")
+ * - **API 35+ (Android 15/16)**: Registers a dedicated [AutomaticZenRule] ("Freewill Focus")
  *   with popup-suppressing [ZenPolicy] and toggles it via `setAutomaticZenRuleState`.
  * - **API 26–34**: Snapshots and restores the prior interruption filter safely.
  */
@@ -29,7 +29,7 @@ object FocusDndManager {
     private const val KEY_ZEN_RULE_ID = "zen_rule_id"
     private const val KEY_PRIOR_FILTER = "prior_interruption_filter"
     private const val KEY_HAS_PRIOR_FILTER = "has_prior_interruption_filter"
-    private const val ZEN_CONDITION_URI = "condition://com.example.gemvault/focus_dnd"
+    private const val ZEN_CONDITION_URI = "condition://com.freewill.app/focus_dnd"
 
     fun enableFocusDnd(context: Context): DndApplyResult {
         val appContext = context.applicationContext
@@ -91,12 +91,12 @@ object FocusDndManager {
                 .hideAllVisualEffects()
                 .build()
 
-            val rule = AutomaticZenRule.Builder("GemVault Focus", conditionId)
+            val rule = AutomaticZenRule.Builder("Freewill Focus", conditionId)
                 .setType(AutomaticZenRule.TYPE_IMMERSIVE)
                 .setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
                 .setZenPolicy(policy)
                 .setConfigurationActivity(ComponentName(context, MainActivity::class.java))
-                .setTriggerDescription("GemVault active focus session")
+                .setTriggerDescription("Freewill active focus session")
                 .setManualInvocationAllowed(true)
                 .setEnabled(true)
                 .build()

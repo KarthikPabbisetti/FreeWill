@@ -333,8 +333,8 @@ object ShortsDetectionRules {
         for (raw in texts) {
             val lower = raw.trim().lowercase(Locale.ROOT)
             if (lower.isEmpty()) continue
-            if (lower.contains("gemvault")) sawGemVault = true
-            if (lower.contains("accessibility") || lower == "stop" || lower.contains("stop gemvault")) {
+            if (lower.contains("freewill")) sawGemVault = true
+            if (lower.contains("accessibility") || lower == "stop" || lower.contains("stop freewill")) {
                 sawAccessibilityContext = true
             }
             if (TAMPER_PHRASES.any { lower.contains(it) }) {

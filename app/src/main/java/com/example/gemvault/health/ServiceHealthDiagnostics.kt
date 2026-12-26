@@ -44,7 +44,9 @@ data class RecentSystemKillInfo(
     val reasonCode: Int,
     val reasonLabel: String,
     val timestampMs: Long,
-    val description: String?
+    val description: String?,
+    val subtitle: String? = null,
+    val isSwipeUpClean: Boolean = false
 )
 
 data class ServiceHealthSnapshot(
@@ -81,8 +83,106 @@ object ServiceHealthDiagnostics {
 
     private const val RECENT_KILL_LOOKBACK_MS = 7L * 24L * 3_600_000L
 
+    internal const val SWIPE_UP_CLEAN_LABEL = "Swiped closed from Recents"
+    internal const val SWIPE_UP_CLEAN_SUBTITLE =
+        "Lock Freewill in Recents so swipe-clear doesn't stop protection."
+
     /** Mirrors @SystemApi UsageStatsManager.STANDBY_BUCKET_EXEMPTED (5). */
     internal const val STANDBY_BUCKET_EXEMPTED = 5
+
+    internal fun isBatterySaverStep(step: OemGuidedStep): Boolean =
+        step.target == OemDeepLinkTarget.XIAOMI_BATTERY_SAVER ||
+            step.target == OemDeepLinkTarget.ANDROID_IGNORE_BATTERY_OPTIMIZATIONS
+
+    internal fun isOemStepAutoSatisfied(
+        step: OemGuidedStep,
+        isIgnoringBatteryOptimizations: Boolean,
+        isBatteryUnrestrictedByDeviceAdmin: Boolean = false
+    ): Boolean {
+        if (!isBatterySaverStep(step)) return false
+        if (step.target == OemDeepLinkTarget.XIAOMI_BATTERY_SAVER) {
+            return isIgnoringBatteryOptimizations
+        }
+        return !step.requiresManualConfirmation &&
+            (isIgnoringBatteryOptimizations || isBatteryUnrestrictedByDeviceAdmin)
+    }
+
+    internal fun isOemStepSatisfied(
+        step: OemGuidedStep,
+        confirmedOemStepIds: Set<String>,
+        isIgnoringBatteryOptimizations: Boolean,
+        isBatteryUnrestrictedByDeviceAdmin: Boolean = false
+    ): Boolean = isOemStepAutoSatisfied(
+        step = step,
+        isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+        isBatteryUnrestrictedByDeviceAdmin = isBatteryUnrestrictedByDeviceAdmin
+    ) || step.id in confirmedOemStepIds
+
+    internal fun areAllCriticalOemStepsSatisfied(
+        oemProfile: OemReliabilityProfile,
+        confirmedOemStepIds: Set<String>,
+        isIgnoringBatteryOptimizations: Boolean,
+        isBatteryUnrestrictedByDeviceAdmin: Boolean = false
+    ): Boolean = oemProfile.steps.none { step ->
+        step.priority == OemStepPriority.CRITICAL &&
+            !isOemStepSatisfied(
+                step = step,
+                confirmedOemStepIds = confirmedOemStepIds,
+                isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+                isBatteryUnrestrictedByDeviceAdmin = isBatteryUnrestrictedByDeviceAdmin
+            )
+    }
+
+    internal fun isSwipeUpCleanEvent(reasonCode: Int, description: String?): Boolean =
+        reasonCode == ApplicationExitInfo.REASON_USER_REQUESTED ||
+            description?.contains("SwipeUpClean", ignoreCase = true) == true
+
+    internal fun buildRecentSystemKillInfo(
+        reasonCode: Int,
+        timestampMs: Long,
+        description: String?
+    ): RecentSystemKillInfo? {
+        val trimmedDescription = description?.takeIf { it.isNotBlank() }
+        val isSwipeUp = isSwipeUpCleanEvent(reasonCode, trimmedDescription)
+        if (isSwipeUp) {
+            return RecentSystemKillInfo(
+                reasonCode = reasonCode,
+                reasonLabel = SWIPE_UP_CLEAN_LABEL,
+                timestampMs = timestampMs,
+                description = null,
+                subtitle = SWIPE_UP_CLEAN_SUBTITLE,
+                isSwipeUpClean = true
+            )
+        }
+        val label = classifyProcessExitReason(reasonCode) ?: return null
+        return RecentSystemKillInfo(
+            reasonCode = reasonCode,
+            reasonLabel = label,
+            timestampMs = timestampMs,
+            description = trimmedDescription,
+            subtitle = null,
+            isSwipeUpClean = false
+        )
+    }
+
+    internal fun shouldSuppressRecentKill(
+        kill: RecentSystemKillInfo?,
+        lastKillDismissedAtMs: Long,
+        oemChecklistAcknowledgedAtMs: Long,
+        allCriticalOemStepsSatisfied: Boolean
+    ): Boolean {
+        if (kill == null) return true
+        if (lastKillDismissedAtMs > 0L && kill.timestampMs <= lastKillDismissedAtMs) {
+            return true
+        }
+        if (allCriticalOemStepsSatisfied &&
+            oemChecklistAcknowledgedAtMs > 0L &&
+            kill.timestampMs <= oemChecklistAcknowledgedAtMs
+        ) {
+            return true
+        }
+        return false
+    }
 
     internal fun resolveEffectiveBatteryUnrestricted(
         isIgnoringBatteryOptimizations: Boolean,
@@ -141,7 +241,9 @@ object ServiceHealthDiagnostics {
         oemProfile: OemReliabilityProfile,
         confirmedOemStepIds: Set<String>,
         isDeviceAdminActive: Boolean = false,
-        appStandbyBucket: Int? = null
+        appStandbyBucket: Int? = null,
+        lastKillDismissedAtMs: Long = 0L,
+        oemChecklistAcknowledgedAtMs: Long = 0L
     ): OverallHealthLevel {
         if (accessibilityState != AccessibilityHealthState.ACTIVE ||
             !hasOverlayPermission ||
@@ -158,19 +260,38 @@ object ServiceHealthDiagnostics {
             isDeviceAdminActive = isDeviceAdminActive,
             appStandbyBucket = appStandbyBucket
         )
+        val batteryUnrestrictedByDeviceAdmin = isDeviceAdminActive &&
+            !isIgnoringBatteryOptimizations &&
+            backgroundRestrictionState == BackgroundRestrictionState.UNRESTRICTED
 
-        val hasUnconfirmedCriticalManualStep = oemProfile.steps.any { step ->
-            step.priority == OemStepPriority.CRITICAL &&
-                step.requiresManualConfirmation &&
-                step.id !in confirmedOemStepIds
+        val allCriticalStepsSatisfied = areAllCriticalOemStepsSatisfied(
+            oemProfile = oemProfile,
+            confirmedOemStepIds = confirmedOemStepIds,
+            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+            isBatteryUnrestrictedByDeviceAdmin = batteryUnrestrictedByDeviceAdmin
+        )
+
+        val effectiveRecentKill = if (shouldSuppressRecentKill(
+                kill = recentOemKill,
+                lastKillDismissedAtMs = lastKillDismissedAtMs,
+                oemChecklistAcknowledgedAtMs = oemChecklistAcknowledgedAtMs,
+                allCriticalOemStepsSatisfied = allCriticalStepsSatisfied
+            )
+        ) {
+            null
+        } else {
+            recentOemKill
         }
+
+        val killDegradesHealth = effectiveRecentKill != null &&
+            !(effectiveRecentKill.isSwipeUpClean && allCriticalStepsSatisfied)
 
         if (!effectiveBatteryUnrestricted ||
             !canScheduleExactAlarms ||
             !hasNotificationPermission ||
             backgroundRestrictionState == BackgroundRestrictionState.RESTRICTED_BUCKET ||
-            recentOemKill != null ||
-            hasUnconfirmedCriticalManualStep
+            killDegradesHealth ||
+            !allCriticalStepsSatisfied
         ) {
             return OverallHealthLevel.NEEDS_ATTENTION
         }
@@ -183,7 +304,9 @@ object ServiceHealthDiagnostics {
         confirmedOemStepIds: Set<String> = emptySet(),
         oemProfile: OemReliabilityProfile = OemDetector.detectCurrentDeviceProfile(),
         isServiceBoundOverride: Boolean? = null,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        lastKillDismissedAtMs: Long = 0L,
+        oemChecklistAcknowledgedAtMs: Long = 0L
     ): ServiceHealthSnapshot {
         val appContext = context.applicationContext
 
@@ -268,11 +391,34 @@ object ServiceHealthDiagnostics {
             StrictLockRecoveryRepository.getInstance(appContext).durabilityRepairPending.value
         }.getOrDefault(false)
 
-        val recentOemKill = readMostRecentSystemKill(
+        val batteryUnrestrictedByDeviceAdmin = isDeviceAdminActive &&
+            !isIgnoringBatteryOptimizations &&
+            backgroundRestrictionState == BackgroundRestrictionState.UNRESTRICTED
+
+        val allCriticalStepsSatisfied = areAllCriticalOemStepsSatisfied(
+            oemProfile = oemProfile,
+            confirmedOemStepIds = confirmedOemStepIds,
+            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+            isBatteryUnrestrictedByDeviceAdmin = batteryUnrestrictedByDeviceAdmin
+        )
+
+        val rawRecentOemKill = readMostRecentSystemKill(
             activityManager = activityManager,
             packageName = appContext.packageName,
             nowMs = nowMs
         )
+
+        val recentOemKill = if (shouldSuppressRecentKill(
+                kill = rawRecentOemKill,
+                lastKillDismissedAtMs = lastKillDismissedAtMs,
+                oemChecklistAcknowledgedAtMs = oemChecklistAcknowledgedAtMs,
+                allCriticalOemStepsSatisfied = allCriticalStepsSatisfied
+            )
+        ) {
+            null
+        } else {
+            rawRecentOemKill
+        }
 
         val overallLevel = computeOverallHealthLevel(
             accessibilityState = accessibilityState,
@@ -288,7 +434,9 @@ object ServiceHealthDiagnostics {
             oemProfile = oemProfile,
             confirmedOemStepIds = confirmedOemStepIds,
             isDeviceAdminActive = isDeviceAdminActive,
-            appStandbyBucket = appStandbyBucket
+            appStandbyBucket = appStandbyBucket,
+            lastKillDismissedAtMs = lastKillDismissedAtMs,
+            oemChecklistAcknowledgedAtMs = oemChecklistAcknowledgedAtMs
         )
 
         val needsRestrictedSettingsGuidance = resolveNeedsRestrictedSettingsGuidance(
@@ -361,12 +509,16 @@ object ServiceHealthDiagnostics {
             exits.asSequence()
                 .filter { it.timestamp >= cutoffMs }
                 .mapNotNull { info ->
-                    val label = classifyProcessExitReason(info.reason) ?: return@mapNotNull null
-                    RecentSystemKillInfo(
+                    val desc = info.description?.takeIf { it.isNotBlank() }
+                    val isExplicitSwipeUpDesc =
+                        desc?.contains("SwipeUpClean", ignoreCase = true) == true
+                    if (!isExplicitSwipeUpDesc && classifyProcessExitReason(info.reason) == null) {
+                        return@mapNotNull null
+                    }
+                    buildRecentSystemKillInfo(
                         reasonCode = info.reason,
-                        reasonLabel = label,
                         timestampMs = info.timestamp,
-                        description = info.description?.takeIf { it.isNotBlank() }
+                        description = desc
                     )
                 }
                 .maxByOrNull { it.timestampMs }

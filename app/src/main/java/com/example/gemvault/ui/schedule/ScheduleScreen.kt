@@ -225,7 +225,6 @@ fun ScheduleScreen(
     onDeleteSchedule: (Long) -> Unit,
     onToggleYtShorts: (Boolean) -> Unit = {},
     onToggleYtHomeFeed: (Boolean) -> Unit = {},
-    onToggleYtStudyMode: (Boolean) -> Unit = {},
     onToggleAdultFilter: (Boolean) -> Unit = {},
     onToggleBrowserStudyMode: (Boolean) -> Unit = {},
     onToggleUninstallProtection: (Boolean) -> Unit = {},
@@ -456,7 +455,7 @@ fun ScheduleScreen(
             )
 
         val ytShortsEnabled = uiState.shortFormRules
-            .firstOrNull { it.platformKey == ShortFormPlatform.YT_SHORTS }?.isEnabled ?: true
+            .firstOrNull { it.platformKey == ShortFormPlatform.YT_SHORTS }?.isEnabled ?: false
 
         ScheduleEditorDialog(
             existingSchedule = existingSchedule,
@@ -467,7 +466,6 @@ fun ScheduleScreen(
             appCategories = uiState.appCategories,
             ytShortsEnabled = ytShortsEnabled,
             ytHomeFeedEnabled = uiState.userPreferences.youtubeBlockHomeFeed,
-            ytStudyModeEnabled = uiState.userPreferences.youtubeStudyModeEnabled,
             adultFilterEnabled = uiState.userPreferences.adultContentFilterEnabled,
             browserStudyModeEnabled = uiState.userPreferences.browserStudyModeEnabled,
             uninstallProtectionEnabled = uiState.userPreferences.strictBlockUninstall,
@@ -480,7 +478,6 @@ fun ScheduleScreen(
             onDismiss = { editorTarget = null },
             onToggleYtShorts = onToggleYtShorts,
             onToggleYtHomeFeed = onToggleYtHomeFeed,
-            onToggleYtStudyMode = onToggleYtStudyMode,
             onToggleAdultFilter = onToggleAdultFilter,
             onToggleBrowserStudyMode = onToggleBrowserStudyMode,
             onToggleUninstallProtection = onToggleUninstallProtection,
@@ -1086,7 +1083,6 @@ private fun ScheduleEditorDialog(
     appCategories: Map<String, AppCategoryEntity>,
     ytShortsEnabled: Boolean,
     ytHomeFeedEnabled: Boolean,
-    ytStudyModeEnabled: Boolean,
     adultFilterEnabled: Boolean,
     browserStudyModeEnabled: Boolean,
     uninstallProtectionEnabled: Boolean,
@@ -1099,7 +1095,6 @@ private fun ScheduleEditorDialog(
     onDismiss: () -> Unit,
     onToggleYtShorts: (Boolean) -> Unit,
     onToggleYtHomeFeed: (Boolean) -> Unit,
-    onToggleYtStudyMode: (Boolean) -> Unit,
     onToggleAdultFilter: (Boolean) -> Unit,
     onToggleBrowserStudyMode: (Boolean) -> Unit,
     onToggleUninstallProtection: (Boolean) -> Unit,
@@ -1882,12 +1877,10 @@ private fun ScheduleEditorDialog(
             appCategories = appCategories,
             ytShortsEnabled = ytShortsEnabled,
             ytHomeFeedEnabled = ytHomeFeedEnabled,
-            ytStudyModeEnabled = ytStudyModeEnabled,
             adultFilterEnabled = adultFilterEnabled,
             browserStudyModeEnabled = browserStudyModeEnabled,
             onToggleYtShorts = onToggleYtShorts,
             onToggleYtHomeFeed = onToggleYtHomeFeed,
-            onToggleYtStudyMode = onToggleYtStudyMode,
             onToggleAdultFilter = onToggleAdultFilter,
             onToggleBrowserStudyMode = onToggleBrowserStudyMode,
             onSelectionChanged = { updated -> blockedPackages = updated },
@@ -1896,20 +1889,17 @@ private fun ScheduleEditorDialog(
     }
 
     if (showUltraFocusSheet) {
-        val ytBlockedInSchedule = com.example.gemvault.ShortsDetectionRules.YOUTUBE_PACKAGE in blockedPackages
         var ultraConfig by remember(
             isStrict,
-            ytStudyModeEnabled,
             uninstallProtectionEnabled,
             blockNotifications,
             blockHomeScreen,
-            hasDeviceAdmin,
-            ytBlockedInSchedule
+            hasDeviceAdmin
         ) {
             mutableStateOf(
                 UltraFocusConfig(
                     strictMode = isStrict,
-                    youtubeStudyMode = ytStudyModeEnabled && !ytBlockedInSchedule,
+                    youtubeStudyMode = false,
                     uninstallProtection = (uninstallProtectionEnabled && hasDeviceAdmin) || isStrict,
                     blockNotifications = blockNotifications,
                     blockHomeScreen = blockHomeScreen
@@ -1925,12 +1915,6 @@ private fun ScheduleEditorDialog(
             installedApps = installedApps,
             studyHomeAllowedPackages = studyHomeAllowedPackages,
             onStudyHomeAllowedPackagesChanged = onStudyHomeAllowedPackagesChanged,
-            onUnblockYoutubeComplete = {
-                val ytPkg = com.example.gemvault.ShortsDetectionRules.YOUTUBE_PACKAGE
-                if (ytPkg in blockedPackages) {
-                    blockedPackages = blockedPackages - ytPkg
-                }
-            },
             blockSplitScreen = blockSplitScreen,
             blockFloatingWindow = blockFloatingWindow,
             scheduleType = scheduleType,
@@ -1942,7 +1926,6 @@ private fun ScheduleEditorDialog(
             },
             onBlockSplitScreenChange = onToggleSplitScreen,
             onBlockFloatingWindowChange = onToggleFloatingWindow,
-            onToggleYtStudyMode = onToggleYtStudyMode,
             onToggleUninstallProtectionPref = onToggleUninstallProtection,
             onRequestDndPermission = onRequestDndPermission,
             onRequestDeviceAdmin = onRequestDeviceAdmin,

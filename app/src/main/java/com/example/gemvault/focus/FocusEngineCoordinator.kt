@@ -482,24 +482,13 @@ class FocusEngineCoordinator private constructor(
                 config.ultraFocus
             }
             val normalizedUltra = if (baseUltra.strictMode) {
-                baseUltra.copy(uninstallProtection = true)
+                baseUltra.copy(uninstallProtection = true, youtubeStudyMode = false)
             } else {
-                baseUltra
-            }
-            val studyYtConsistent = normalizedUltra.blockHomeScreen && normalizedUltra.youtubeStudyMode
-            val finalBlocked = if (studyYtConsistent) {
-                sanitizedBlocked - ShortsDetectionRules.YOUTUBE_PACKAGE
-            } else {
-                sanitizedBlocked
-            }
-            val finalAllowedStudy = if (studyYtConsistent) {
-                config.allowedStudyPackages + ShortsDetectionRules.YOUTUBE_PACKAGE
-            } else {
-                config.allowedStudyPackages
+                baseUltra.copy(youtubeStudyMode = false)
             }
             val safeConfig = config.copy(
-                blockedPackages = finalBlocked,
-                allowedStudyPackages = finalAllowedStudy,
+                blockedPackages = sanitizedBlocked,
+                allowedStudyPackages = config.allowedStudyPackages,
                 ultraFocus = normalizedUltra
             )
             val nowElapsed = SystemClock.elapsedRealtime()
@@ -925,15 +914,8 @@ class FocusEngineCoordinator private constructor(
         val sanitized = packages
             .filterNot { it == appContext.packageName }
             .toSet()
-        val effectiveAllowed = if (current.config.ultraFocus.blockHomeScreen &&
-            current.config.ultraFocus.youtubeStudyMode
-        ) {
-            sanitized + ShortsDetectionRules.YOUTUBE_PACKAGE
-        } else {
-            sanitized
-        }
         val updated = current.copy(
-            config = current.config.copy(allowedStudyPackages = effectiveAllowed)
+            config = current.config.copy(allowedStudyPackages = sanitized)
         )
         _runtimeState.value = updated
         withContext(Dispatchers.IO) {
@@ -961,31 +943,14 @@ class FocusEngineCoordinator private constructor(
         } else {
             requestedUltra.blockHomeScreen
         }
-        val effectiveYoutubeStudyMode = when {
-            prevUltra.strictMode && prevUltra.youtubeStudyMode -> true
-            prevUltra.strictMode && !prevUltra.youtubeStudyMode -> false
-            else -> requestedUltra.youtubeStudyMode
-        }
         val safeUltra = requestedUltra.copy(
             strictMode = effectiveStrict,
             uninstallProtection = if (effectiveStrict) true else requestedUltra.uninstallProtection,
             blockHomeScreen = effectiveBlockHome,
-            youtubeStudyMode = effectiveYoutubeStudyMode
+            youtubeStudyMode = false
         )
-        val studyYtConsistent = safeUltra.blockHomeScreen && safeUltra.youtubeStudyMode
-        val nextBlocked = if (studyYtConsistent) {
-            current.config.blockedPackages - ShortsDetectionRules.YOUTUBE_PACKAGE
-        } else {
-            current.config.blockedPackages
-        }
-        val nextAllowedStudy = when {
-            studyYtConsistent ->
-                current.config.allowedStudyPackages + ShortsDetectionRules.YOUTUBE_PACKAGE
-            prevUltra.youtubeStudyMode && !safeUltra.youtubeStudyMode && safeUltra.blockHomeScreen ->
-                current.config.allowedStudyPackages - ShortsDetectionRules.YOUTUBE_PACKAGE
-            else ->
-                current.config.allowedStudyPackages
-        }
+        val nextBlocked = current.config.blockedPackages
+        val nextAllowedStudy = current.config.allowedStudyPackages
         if (safeUltra == prevUltra &&
             nextBlocked == current.config.blockedPackages &&
             nextAllowedStudy == current.config.allowedStudyPackages
@@ -1687,10 +1652,6 @@ class FocusEngineCoordinator private constructor(
                 ) {
                     return false
                 }
-                val ytStudyAllowed = runtime.config.ultraFocus.youtubeStudyMode &&
-                    packageName == ShortsDetectionRules.YOUTUBE_PACKAGE &&
-                    packageName !in runtime.config.blockedPackages
-                if (ytStudyAllowed) return false
                 // Launching Gemini runs its UI inside com.google.android.googlequicksearchbox.
                 if (packageName == GOOGLE_APP_PACKAGE &&
                     GEMINI_PACKAGE in runtime.config.allowedStudyPackages

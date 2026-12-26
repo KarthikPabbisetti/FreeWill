@@ -60,8 +60,8 @@ object OemDetector {
                 OemGuidedStep(
                     id = "xiaomi_autostart",
                     title = "Enable Autostart",
-                    summary = "Allow GemVault to launch and recover protection automatically in the background.",
-                    manualPathHint = "Settings → Apps → Manage apps → GemVault → Autostart",
+                    summary = "Allow Freewill to launch and recover protection automatically in the background.",
+                    manualPathHint = "Settings → Apps → Manage apps → Freewill → Autostart",
                     priority = OemStepPriority.CRITICAL,
                     target = OemDeepLinkTarget.XIAOMI_AUTOSTART,
                     requiresManualConfirmation = true
@@ -73,24 +73,15 @@ object OemDetector {
                     manualPathHint = "App Info → Battery saver → No restrictions",
                     priority = OemStepPriority.CRITICAL,
                     target = OemDeepLinkTarget.XIAOMI_BATTERY_SAVER,
-                    requiresManualConfirmation = true
+                    requiresManualConfirmation = false
                 ),
                 OemGuidedStep(
                     id = "xiaomi_bg_popup",
                     title = "Allow background pop-up windows",
-                    summary = "Let GemVault display block overlays reliably over Shorts, Reels, and browsers.",
+                    summary = "Let Freewill display block overlays reliably over Shorts, Reels, and browsers.",
                     manualPathHint = "App Info → Other permissions → Display pop-up windows while running in the background",
                     priority = OemStepPriority.CRITICAL,
                     target = OemDeepLinkTarget.XIAOMI_BACKGROUND_POPUP,
-                    requiresManualConfirmation = true
-                ),
-                OemGuidedStep(
-                    id = "xiaomi_recents_lock",
-                    title = "Lock GemVault in Recents",
-                    summary = "Pin GemVault in the Recent Apps switcher so swipe-clear does not stop protection.",
-                    manualPathHint = "Swipe up to Recents → long-press GemVault card → tap padlock icon",
-                    priority = OemStepPriority.RECOMMENDED,
-                    target = OemDeepLinkTarget.MANUAL_RECENTS_LOCK,
                     requiresManualConfirmation = true
                 )
             )
@@ -104,7 +95,7 @@ object OemDetector {
                 OemGuidedStep(
                     id = "samsung_battery_unrestricted",
                     title = "Unrestricted & Never Auto Sleeping",
-                    summary = "Set GemVault battery to Unrestricted and add it to Never auto sleeping apps.",
+                    summary = "Set Freewill battery to Unrestricted and add it to Never auto sleeping apps.",
                     manualPathHint = "Settings → Battery → Background usage limits → Never auto sleeping apps",
                     priority = OemStepPriority.CRITICAL,
                     target = OemDeepLinkTarget.SAMSUNG_BATTERY_LIMITS,
@@ -113,7 +104,7 @@ object OemDetector {
                 OemGuidedStep(
                     id = "samsung_pause_unused",
                     title = "Disable pause app activity if unused",
-                    summary = "Prevent Android/One UI from hibernating GemVault permissions after inactivity.",
+                    summary = "Prevent Android/One UI from hibernating Freewill permissions after inactivity.",
                     manualPathHint = "App Info → Remove permissions / Pause app activity if unused → Off",
                     priority = OemStepPriority.RECOMMENDED,
                     target = OemDeepLinkTarget.ANDROID_APP_DETAILS,
@@ -139,17 +130,17 @@ object OemDetector {
                 OemGuidedStep(
                     id = "oplus_battery",
                     title = "Disable Battery Optimization & Freeze",
-                    summary = "Exempt GemVault from background freeze and aggressive power management.",
-                    manualPathHint = "Settings → Battery → App battery management → GemVault → Don't optimize / Allow background",
+                    summary = "Exempt Freewill from background freeze and aggressive power management.",
+                    manualPathHint = "Settings → Battery → App battery management → Freewill → Don't optimize / Allow background",
                     priority = OemStepPriority.CRITICAL,
                     target = OemDeepLinkTarget.OPPO_REALME_ONEPLUS_BATTERY,
                     requiresManualConfirmation = true
                 ),
                 OemGuidedStep(
                     id = "oplus_recents_lock",
-                    title = "Lock GemVault in Recents",
-                    summary = "Pin GemVault in the Recent Apps switcher to protect background monitoring.",
-                    manualPathHint = "Open Recent Apps → tap GemVault menu → Lock",
+                    title = "Lock Freewill in Recents",
+                    summary = "Pin Freewill in the Recent Apps switcher to protect background monitoring.",
+                    manualPathHint = "Open Recent Apps → tap Freewill menu → Lock",
                     priority = OemStepPriority.RECOMMENDED,
                     target = OemDeepLinkTarget.MANUAL_RECENTS_LOCK,
                     requiresManualConfirmation = true
@@ -165,8 +156,8 @@ object OemDetector {
                 OemGuidedStep(
                     id = "vivo_autostart",
                     title = "Enable Autostart",
-                    summary = "Allow GemVault to auto-start and maintain protection in iManager / App Manager.",
-                    manualPathHint = "iManager / Settings → Apps → Autostart → GemVault",
+                    summary = "Allow Freewill to auto-start and maintain protection in iManager / App Manager.",
+                    manualPathHint = "iManager / Settings → Apps → Autostart → Freewill",
                     priority = OemStepPriority.CRITICAL,
                     target = OemDeepLinkTarget.VIVO_IQOO_AUTOSTART,
                     requiresManualConfirmation = true
@@ -174,8 +165,8 @@ object OemDetector {
                 OemGuidedStep(
                     id = "vivo_high_bg_power",
                     title = "Allow High Background Power",
-                    summary = "Prevent Vivo's power manager from terminating GemVault during Focus sessions.",
-                    manualPathHint = "Settings → Battery → Background power consumption management → GemVault → Unrestricted",
+                    summary = "Prevent Vivo's power manager from terminating Freewill during Focus sessions.",
+                    manualPathHint = "Settings → Battery → Background power consumption management → Freewill → Unrestricted",
                     priority = OemStepPriority.CRITICAL,
                     target = OemDeepLinkTarget.VIVO_IQOO_HIGH_BACKGROUND_POWER,
                     requiresManualConfirmation = true
@@ -200,7 +191,7 @@ object OemDetector {
                 OemGuidedStep(
                     id = "moto_adaptive_battery",
                     title = "Disable pause app activity if unused",
-                    summary = "Keep GemVault permissions active even when you don't open the app daily.",
+                    summary = "Keep Freewill permissions active even when you don't open the app daily.",
                     manualPathHint = "App Info → Pause app activity if unused → Off",
                     priority = OemStepPriority.RECOMMENDED,
                     target = OemDeepLinkTarget.ANDROID_APP_DETAILS,
@@ -217,7 +208,7 @@ object OemDetector {
                 OemGuidedStep(
                     id = "generic_battery_unrestricted",
                     title = "Set App Battery Usage to Unrestricted",
-                    summary = "Allow GemVault to run unrestricted in the background without Doze interruptions.",
+                    summary = "Allow Freewill to run unrestricted in the background without Doze interruptions.",
                     manualPathHint = "App Info → App battery usage → Unrestricted",
                     priority = OemStepPriority.CRITICAL,
                     target = OemDeepLinkTarget.ANDROID_IGNORE_BATTERY_OPTIMIZATIONS,
@@ -226,7 +217,7 @@ object OemDetector {
                 OemGuidedStep(
                     id = "generic_unused_pause",
                     title = "Disable pause app activity if unused",
-                    summary = "Prevent Android from hibernating GemVault permissions after inactivity.",
+                    summary = "Prevent Android from hibernating Freewill permissions after inactivity.",
                     manualPathHint = "App Info → Pause app activity if unused → Off",
                     priority = OemStepPriority.RECOMMENDED,
                     target = OemDeepLinkTarget.ANDROID_APP_DETAILS,

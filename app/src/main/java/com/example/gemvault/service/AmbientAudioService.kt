@@ -244,7 +244,7 @@ class AmbientAudioService : MediaSessionService() {
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(track.displayName)
-                    .setArtist("GemVault Focus Audio")
+                    .setArtist("Freewill Focus Audio")
                     .build()
             )
             .build()
@@ -357,11 +357,11 @@ class AmbientAudioService : MediaSessionService() {
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val title = if (track == AmbientTrack.NONE) "GemVault Focus Audio" else track.displayName
+        val title = if (track == AmbientTrack.NONE) "Freewill Focus Audio" else track.displayName
         val notification: Notification = NotificationCompat.Builder(this, AUDIO_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.mipmap.ic_launcher_monochrome)
             .setContentTitle(title)
-            .setContentText("GemVault Focus Audio")
+            .setContentText("Freewill Focus Audio")
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(openIntent)
@@ -504,11 +504,11 @@ class AmbientAudioService : MediaSessionService() {
         private const val AUDIO_CHANNEL_ID = "gemvault_focus_audio"
         private const val AUDIO_NOTIFICATION_ID = 4202
 
-        const val ACTION_PLAY_TRACK = "com.example.gemvault.action.PLAY_AMBIENT_TRACK"
-        const val ACTION_SET_VOLUME = "com.example.gemvault.action.SET_AMBIENT_VOLUME"
-        const val ACTION_PAUSE = "com.example.gemvault.action.PAUSE_AMBIENT_AUDIO"
-        const val ACTION_RESUME = "com.example.gemvault.action.RESUME_AMBIENT_AUDIO"
-        const val ACTION_STOP = "com.example.gemvault.action.STOP_AMBIENT_AUDIO"
+        const val ACTION_PLAY_TRACK = "com.freewill.app.action.PLAY_AMBIENT_TRACK"
+        const val ACTION_SET_VOLUME = "com.freewill.app.action.SET_AMBIENT_VOLUME"
+        const val ACTION_PAUSE = "com.freewill.app.action.PAUSE_AMBIENT_AUDIO"
+        const val ACTION_RESUME = "com.freewill.app.action.RESUME_AMBIENT_AUDIO"
+        const val ACTION_STOP = "com.freewill.app.action.STOP_AMBIENT_AUDIO"
 
         const val EXTRA_TRACK_ID = "extra_track_id"
         const val EXTRA_VOLUME = "extra_volume"

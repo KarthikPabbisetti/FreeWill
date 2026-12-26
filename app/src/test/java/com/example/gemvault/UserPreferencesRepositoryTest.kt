@@ -58,9 +58,49 @@ class UserPreferencesRepositoryTest {
         assertEquals("brown_noise", mid.selectedAudioId)
         assertEquals(ThemeAppearanceMode.LIGHT, mid.appearanceMode)
 
+        repo.setOnboardingStep(4)
+        val clamped = repo.userPreferences.first()
+        assertEquals(UserPreferencesRepository.MAX_ONBOARDING_STEP, clamped.onboardingStep)
+        assertEquals(1, clamped.onboardingStep)
+        assertFalse(clamped.onboardingCompleted)
+
         repo.completeOnboarding()
         val done = repo.userPreferences.first()
         assertTrue(done.onboardingCompleted)
         assertEquals(UserPreferencesRepository.MAX_ONBOARDING_STEP, done.onboardingStep)
+        assertEquals(1, done.onboardingStep)
+
+        repo.resetOnboardingForReview()
+        val reset = repo.userPreferences.first()
+        assertFalse(reset.onboardingCompleted)
+        assertEquals(0, reset.onboardingStep)
+    }
+
+    @Test
+    fun freshPreferences_defaultAllBlockerTogglesToFalse() = runTest {
+        val repo = createRepo()
+        val prefs = repo.userPreferences.first()
+        assertFalse(prefs.youtubeStudyModeEnabled)
+        assertFalse(prefs.youtubeBlockHomeFeed)
+        assertFalse(prefs.blockWebsitesEnabled)
+        assertFalse(prefs.browserStudyModeEnabled)
+        assertFalse(prefs.adultContentFilterEnabled)
+        assertFalse(prefs.strictBlockUninstall)
+        assertFalse(prefs.strictBlockSplitScreen)
+        assertFalse(prefs.strictBlockFloatingWindow)
+        assertTrue(prefs.focusBlockedPackages.isEmpty())
+
+        // Completing onboarding must not auto-enable any blocker toggle.
+        repo.completeOnboarding()
+        val afterOnboarding = repo.userPreferences.first()
+        assertTrue(afterOnboarding.onboardingCompleted)
+        assertFalse(afterOnboarding.youtubeStudyModeEnabled)
+        assertFalse(afterOnboarding.youtubeBlockHomeFeed)
+        assertFalse(afterOnboarding.blockWebsitesEnabled)
+        assertFalse(afterOnboarding.browserStudyModeEnabled)
+        assertFalse(afterOnboarding.adultContentFilterEnabled)
+        assertFalse(afterOnboarding.strictBlockUninstall)
+        assertFalse(afterOnboarding.strictBlockSplitScreen)
+        assertFalse(afterOnboarding.strictBlockFloatingWindow)
     }
 }

@@ -181,10 +181,6 @@ fun BlocksScreen(
         strictMode: Boolean
     ) -> Unit,
     onDeleteAppLimit: (packageName: String) -> Unit,
-    onToggleYoutubeStudyMode: (Boolean) -> Unit,
-    onToggleYoutubeBlockHomeFeed: (Boolean) -> Unit,
-    onAddWhitelistedChannel: (String) -> Unit,
-    onRemoveWhitelistedChannel: (Long) -> Unit,
     onToggleBlockWebsites: (Boolean) -> Unit,
     onToggleBrowserStudyMode: (Boolean) -> Unit,
     onToggleAdultFilter: (Boolean) -> Unit,
@@ -208,9 +204,7 @@ fun BlocksScreen(
         mutableStateOf<AppLimitDraftTarget?>(null)
     }
     var activeShortFormPlatform by rememberSaveable { mutableStateOf<ShortFormPlatform?>(null) }
-    var showChannelsSheet by rememberSaveable { mutableStateOf(false) }
     var showWebsiteRulesSheet by rememberSaveable { mutableStateOf(false) }
-    var showYoutubeStudyPlayer by rememberSaveable { mutableStateOf(false) }
     var showHelpSheet by rememberSaveable { mutableStateOf(false) }
     var bankingMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -484,12 +478,7 @@ fun BlocksScreen(
                 } else {
                     "Strict Block"
                 }
-                val subtitle = when {
-                    !isEnabled -> null
-                    platform == ShortFormPlatform.YT_SHORTS && prefs.youtubeStudyModeEnabled ->
-                        "$modeLabel · Study Mode"
-                    else -> modeLabel
-                }
+                val subtitle = if (isEnabled) modeLabel else null
 
                 ShortFormBlockCard(
                     platform = platform,
@@ -544,8 +533,8 @@ fun BlocksScreen(
 
             item(key = "strict_uninstall_card") {
                 StrictProtectionToggleCard(
-                    title = "Block GemVault app uninstall",
-                    subtitle = "Cannot uninstall the GemVault app",
+                    title = "Block Freewill app uninstall",
+                    subtitle = "Cannot uninstall the Freewill app",
                     checked = prefs.strictBlockUninstall,
                     enabled = !(prefs.strictBlockUninstall && uiState.isStrictModeActiveNow),
                     onCheckedChange = onToggleStrictUninstall
@@ -617,30 +606,15 @@ fun BlocksScreen(
         ShortFormConfigSheet(
             platform = platform,
             rule = shortRulesByPlatform[platform],
-            prefs = prefs,
             isStrictModeActiveNow = uiState.isStrictModeActiveNow,
-            whitelistedCount = uiState.ytWhitelistedChannels.size,
             detoxTimerState = detoxTimer,
             detoxStrictEnabled = detoxStrict,
             onToggleEnabled = { enabled -> onToggleShortFormRule(platform, enabled) },
             onModeChange = { mode -> onSetShortFormBlockMode(platform, mode) },
-            onToggleYoutubeStudyMode = onToggleYoutubeStudyMode,
-            onToggleYoutubeBlockHomeFeed = onToggleYoutubeBlockHomeFeed,
-            onOpenApprovedChannels = { showChannelsSheet = true },
-            onOpenStudyPlayer = { showYoutubeStudyPlayer = true },
             onSetDetoxStrictMode = onSetDetoxStrictMode,
             onStartDetoxTimer = onStartDetoxTimer,
             onCancelDetoxTimer = onCancelDetoxTimer,
             onDismiss = { activeShortFormPlatform = null }
-        )
-    }
-
-    if (showChannelsSheet) {
-        ApprovedChannelsSheet(
-            channels = uiState.ytWhitelistedChannels,
-            onAddChannel = onAddWhitelistedChannel,
-            onDeleteChannel = onRemoveWhitelistedChannel,
-            onDismiss = { showChannelsSheet = false }
         )
     }
 
@@ -655,14 +629,6 @@ fun BlocksScreen(
             onAddRule = onAddWebsiteRule,
             onDeleteRule = onRemoveWebsiteRule,
             onDismiss = { showWebsiteRulesSheet = false }
-        )
-    }
-
-    if (showYoutubeStudyPlayer) {
-        YouTubeStudyWebViewDialog(
-            whitelistedChannels = uiState.ytWhitelistedChannels,
-            blockHomeFeed = prefs.youtubeBlockHomeFeed,
-            onDismiss = { showYoutubeStudyPlayer = false }
         )
     }
 

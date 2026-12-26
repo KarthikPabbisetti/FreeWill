@@ -62,6 +62,7 @@ import com.example.gemvault.DetoxTimerManager.Platform
 import com.example.gemvault.ShortsDetectionRules
 import com.example.gemvault.data.local.model.ShortFormPlatform
 import com.example.gemvault.focus.FocusSessionConfig
+import com.example.gemvault.health.OemDetector
 import com.example.gemvault.ui.GemVaultAppUiState
 import com.example.gemvault.ui.GemVaultViewModel
 import com.example.gemvault.ui.blocks.BlocksScreen
@@ -123,13 +124,17 @@ fun GemVaultRootShell(
         OnboardingScreen(
             prefs = uiState.userPreferences,
             onSetStep = viewModel::setOnboardingStep,
-            onSaveExamAndYear = viewModel::saveExamAndTargetYear,
-            onSaveGoalAndSchedule = viewModel::saveGoalAndFirstSchedule,
             onOpenAccessibilitySettings = onOpenAccessibilitySettings,
             onRequestUsageAccess = onRequestUsageAccess,
             onRequestOverlayPermission = onRequestOverlayPermission,
             onRequestDeviceAdmin = onRequestDeviceAdmin,
-            onCompleteOnboarding = viewModel::completeOnboarding
+            onRequestExactAlarmPermission = onRequestExactAlarmPermission,
+            onRequestBatteryOptimizationSettings = onRequestBatteryOptimizationSettings,
+            onRequestDndPermission = onRequestDndPermission,
+            onCompleteOnboarding = viewModel::completeOnboarding,
+            oemProfile = uiState.serviceHealth?.oemProfile ?: OemDetector.detectCurrentDeviceProfile(),
+            confirmedOemStepIds = uiState.serviceHealth?.confirmedOemStepIds ?: emptySet(),
+            onToggleOemStepConfirmed = viewModel::setOemHealthStepConfirmed
         )
         return
     }
@@ -261,16 +266,8 @@ fun GemVaultRootShell(
                     onStopEarlyOrComplete = viewModel::stopFocusSession,
                     onUpdateLiveUltraFocus = viewModel::updateActiveUltraFocus,
                     onUpdateLiveStudyHomePackages = viewModel::updateLiveStudyHomePackages,
-                    onUnblockYoutubeComplete = {
-                        if (!activeRuntime.config.ultraFocus.strictMode) {
-                            viewModel.saveBlockedPackages(
-                                activeRuntime.config.blockedPackages - ShortsDetectionRules.YOUTUBE_PACKAGE
-                            )
-                        }
-                    },
                     onToggleBlockSplitScreen = viewModel::setStrictBlockSplitScreen,
                     onToggleBlockFloatingWindow = viewModel::setStrictBlockFloatingWindow,
-                    onToggleYtStudyMode = viewModel::setYoutubeStudyModeEnabled,
                     onToggleUninstallProtectionPref = { enabled ->
                         if (enabled && !uiState.detoxState.isDeviceAdminActive) {
                             onEnableUninstallProtectionWithAdmin()
@@ -356,7 +353,6 @@ private fun GemVaultNavHost(
                     viewModel.toggleShortFormRule(ShortFormPlatform.YT_SHORTS, enabled)
                 },
                 onToggleYtHomeFeed = viewModel::setYoutubeBlockHomeFeed,
-                onToggleYtStudyMode = viewModel::setYoutubeStudyModeEnabled,
                 onToggleAdultFilter = viewModel::setAdultContentFilterEnabled,
                 onToggleBrowserStudyMode = viewModel::setBrowserStudyModeEnabled,
                 onToggleUninstallProtection = toggleUninstallProtectionWithAdmin,
@@ -416,7 +412,6 @@ private fun GemVaultNavHost(
                     viewModel.toggleShortFormRule(ShortFormPlatform.YT_SHORTS, enabled)
                 },
                 onToggleYtHomeFeed = viewModel::setYoutubeBlockHomeFeed,
-                onToggleYtStudyMode = viewModel::setYoutubeStudyModeEnabled,
                 onToggleAdultFilter = viewModel::setAdultContentFilterEnabled,
                 onToggleBrowserStudyMode = viewModel::setBrowserStudyModeEnabled,
                 onToggleUninstallProtection = toggleUninstallProtectionWithAdmin,
@@ -461,10 +456,6 @@ private fun GemVaultNavHost(
                 onSetShortFormBlockMode = viewModel::setShortFormBlockMode,
                 onSaveAppLimitConfig = viewModel::saveAppLimitConfig,
                 onDeleteAppLimit = viewModel::deleteAppLimit,
-                onToggleYoutubeStudyMode = viewModel::setYoutubeStudyModeEnabled,
-                onToggleYoutubeBlockHomeFeed = viewModel::setYoutubeBlockHomeFeed,
-                onAddWhitelistedChannel = viewModel::addWhitelistedYouTubeChannel,
-                onRemoveWhitelistedChannel = viewModel::removeWhitelistedYouTubeChannel,
                 onToggleBlockWebsites = viewModel::setBlockWebsitesEnabled,
                 onToggleBrowserStudyMode = viewModel::setBrowserStudyModeEnabled,
                 onToggleAdultFilter = viewModel::setAdultContentFilterEnabled,
@@ -495,6 +486,7 @@ private fun GemVaultNavHost(
                 onReleaseDeviceAdmin = { viewModel.releaseDeviceAdmin() },
                 onRefreshHealth = viewModel::refreshServiceHealth,
                 onToggleOemStepConfirmed = viewModel::setOemHealthStepConfirmed,
+                onDismissRecentKill = viewModel::dismissRecentBackgroundKill,
                 onLaunchOemTarget = { step ->
                     viewModel.launchOemHealthTarget(healthContext, step.target, step)
                 },

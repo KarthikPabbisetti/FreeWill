@@ -75,7 +75,7 @@ class OemReliabilityTest {
         for (target in OemDeepLinkTarget.entries) {
             val candidates = OemSettingsIntentResolver.buildCandidateIntents(
                 target = target,
-                packageName = "com.example.gemvault",
+                packageName = "com.freewill.app",
                 sdkInt = 34
             )
             if (target == OemDeepLinkTarget.MANUAL_RECENTS_LOCK) {
@@ -92,7 +92,7 @@ class OemReliabilityTest {
         // Exact alarm omits ACTION_REQUEST_SCHEDULE_EXACT_ALARM below API 31 but keeps fallback.
         val api30ExactAlarm = OemSettingsIntentResolver.buildCandidateIntents(
             target = OemDeepLinkTarget.ANDROID_EXACT_ALARM_SETTINGS,
-            packageName = "com.example.gemvault",
+            packageName = "com.freewill.app",
             sdkInt = 30
         )
         assertEquals(1, api30ExactAlarm.size)

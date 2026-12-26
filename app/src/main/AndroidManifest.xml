@@ -130,8 +130,8 @@
             android:name=".scheduler.ScheduleAlarmReceiver"
             android:exported="false">
             <intent-filter>
-                <action android:name="com.example.gemvault.action.SCHEDULE_START" />
-                <action android:name="com.example.gemvault.action.SCHEDULE_END" />
+                <action android:name="${applicationId}.action.SCHEDULE_START" />
+                <action android:name="${applicationId}.action.SCHEDULE_END" />
             </intent-filter>
         </receiver>
 

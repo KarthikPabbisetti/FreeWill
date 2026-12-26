@@ -301,8 +301,231 @@ class ServiceHealthDiagnosticsTest {
 
             repo.clearOemHealthConfirmations()
             assertTrue(repo.confirmedOemHealthSteps.first().isEmpty())
+            assertEquals(0L, repo.oemChecklistAcknowledgedAtMs.first())
+
+            repo.dismissRecentBackgroundKill(1_700_000_000_000L)
+            assertEquals(1_700_000_000_000L, repo.lastKillDismissedAtMs.first())
+
+            repo.setOemChecklistAcknowledgedAtMs(1_700_000_123_000L)
+            assertEquals(1_700_000_123_000L, repo.oemChecklistAcknowledgedAtMs.first())
+            repo.clearOemHealthConfirmations()
+            assertEquals(0L, repo.oemChecklistAcknowledgedAtMs.first())
         } finally {
             file.delete()
         }
+    }
+
+    @Test
+    fun swipeUpClean_mapsToFriendlyLabelAndSubtitle_withoutRawDescription() {
+        val fromOther = ServiceHealthDiagnostics.buildRecentSystemKillInfo(
+            reasonCode = ApplicationExitInfo.REASON_OTHER,
+            timestampMs = 1_700_000_000_000L,
+            description = "SwipeUpClean"
+        )
+        assertNotNull(fromOther)
+        assertTrue(fromOther!!.isSwipeUpClean)
+        assertEquals("Swiped closed from Recents", fromOther.reasonLabel)
+        assertEquals(
+            "Lock Freewill in Recents so swipe-clear doesn't stop protection.",
+            fromOther.subtitle
+        )
+        assertNull(fromOther.description)
+
+        val fromCaseInsensitive = ServiceHealthDiagnostics.buildRecentSystemKillInfo(
+            reasonCode = ApplicationExitInfo.REASON_OTHER,
+            timestampMs = 1_700_000_000_000L,
+            description = "miui swipeupclean task removed"
+        )
+        assertNotNull(fromCaseInsensitive)
+        assertTrue(fromCaseInsensitive!!.isSwipeUpClean)
+        assertEquals("Swiped closed from Recents", fromCaseInsensitive.reasonLabel)
+        assertNull(fromCaseInsensitive.description)
+
+        val fromUserRequested = ServiceHealthDiagnostics.buildRecentSystemKillInfo(
+            reasonCode = ApplicationExitInfo.REASON_USER_REQUESTED,
+            timestampMs = 1_700_000_000_000L,
+            description = null
+        )
+        assertNotNull(fromUserRequested)
+        assertTrue(fromUserRequested!!.isSwipeUpClean)
+        assertEquals("Swiped closed from Recents", fromUserRequested.reasonLabel)
+        assertEquals(
+            "Lock Freewill in Recents so swipe-clear doesn't stop protection.",
+            fromUserRequested.subtitle
+        )
+    }
+
+    @Test
+    fun pastSwipeUpCleanKill_suppressedByDismissOrChecklistAck_andNeverDowngradesHealthyBanner() {
+        val killTime = 1_700_000_000_000L
+        val afterKill = killTime + 60_000L
+        val swipeKill = ServiceHealthDiagnostics.buildRecentSystemKillInfo(
+            reasonCode = ApplicationExitInfo.REASON_OTHER,
+            timestampMs = killTime,
+            description = "SwipeUpClean"
+        )!!
+
+        // Dismissed after kill -> suppressed & HEALTHY.
+        assertTrue(
+            ServiceHealthDiagnostics.shouldSuppressRecentKill(
+                kill = swipeKill,
+                lastKillDismissedAtMs = afterKill,
+                oemChecklistAcknowledgedAtMs = 0L,
+                allCriticalOemStepsSatisfied = true
+            )
+        )
+        assertEquals(
+            OverallHealthLevel.HEALTHY,
+            ServiceHealthDiagnostics.computeOverallHealthLevel(
+                accessibilityState = AccessibilityHealthState.ACTIVE,
+                hasUsageAccess = true,
+                hasOverlayPermission = true,
+                hasNotificationPermission = true,
+                canScheduleExactAlarms = true,
+                isIgnoringBatteryOptimizations = true,
+                backgroundRestrictionState = BackgroundRestrictionState.UNRESTRICTED,
+                focusRecoveryState = FocusRecoveryState.READY,
+                durabilityRepairPending = false,
+                recentOemKill = swipeKill,
+                oemProfile = xiaomiProfile,
+                confirmedOemStepIds = allXiaomiCriticalIds,
+                lastKillDismissedAtMs = afterKill
+            )
+        )
+
+        // Checklist completed after kill -> suppressed & HEALTHY.
+        assertTrue(
+            ServiceHealthDiagnostics.shouldSuppressRecentKill(
+                kill = swipeKill,
+                lastKillDismissedAtMs = 0L,
+                oemChecklistAcknowledgedAtMs = afterKill,
+                allCriticalOemStepsSatisfied = true
+            )
+        )
+        assertEquals(
+            OverallHealthLevel.HEALTHY,
+            ServiceHealthDiagnostics.computeOverallHealthLevel(
+                accessibilityState = AccessibilityHealthState.ACTIVE,
+                hasUsageAccess = true,
+                hasOverlayPermission = true,
+                hasNotificationPermission = true,
+                canScheduleExactAlarms = true,
+                isIgnoringBatteryOptimizations = true,
+                backgroundRestrictionState = BackgroundRestrictionState.UNRESTRICTED,
+                focusRecoveryState = FocusRecoveryState.READY,
+                durabilityRepairPending = false,
+                recentOemKill = swipeKill,
+                oemProfile = xiaomiProfile,
+                confirmedOemStepIds = allXiaomiCriticalIds,
+                oemChecklistAcknowledgedAtMs = afterKill
+            )
+        )
+
+        // Even a SwipeUpClean kill newer than oemChecklistAcknowledgedAtMs does not turn green banner orange
+        // once all critical OEM steps are satisfied.
+        val newerSwipeKill = swipeKill.copy(timestampMs = afterKill + 60_000L)
+        assertEquals(
+            OverallHealthLevel.HEALTHY,
+            ServiceHealthDiagnostics.computeOverallHealthLevel(
+                accessibilityState = AccessibilityHealthState.ACTIVE,
+                hasUsageAccess = true,
+                hasOverlayPermission = true,
+                hasNotificationPermission = true,
+                canScheduleExactAlarms = true,
+                isIgnoringBatteryOptimizations = true,
+                backgroundRestrictionState = BackgroundRestrictionState.UNRESTRICTED,
+                focusRecoveryState = FocusRecoveryState.READY,
+                durabilityRepairPending = false,
+                recentOemKill = newerSwipeKill,
+                oemProfile = xiaomiProfile,
+                confirmedOemStepIds = allXiaomiCriticalIds,
+                oemChecklistAcknowledgedAtMs = afterKill
+            )
+        )
+
+        // A genuine OS low-memory kill AFTER dismissal/acknowledgement still warns.
+        val realKill = ServiceHealthDiagnostics.buildRecentSystemKillInfo(
+            reasonCode = ApplicationExitInfo.REASON_LOW_MEMORY,
+            timestampMs = afterKill + 120_000L,
+            description = "lmkd"
+        )!!
+        assertFalse(
+            ServiceHealthDiagnostics.shouldSuppressRecentKill(
+                kill = realKill,
+                lastKillDismissedAtMs = afterKill,
+                oemChecklistAcknowledgedAtMs = afterKill,
+                allCriticalOemStepsSatisfied = true
+            )
+        )
+        assertEquals(
+            OverallHealthLevel.NEEDS_ATTENTION,
+            ServiceHealthDiagnostics.computeOverallHealthLevel(
+                accessibilityState = AccessibilityHealthState.ACTIVE,
+                hasUsageAccess = true,
+                hasOverlayPermission = true,
+                hasNotificationPermission = true,
+                canScheduleExactAlarms = true,
+                isIgnoringBatteryOptimizations = true,
+                backgroundRestrictionState = BackgroundRestrictionState.UNRESTRICTED,
+                focusRecoveryState = FocusRecoveryState.READY,
+                durabilityRepairPending = false,
+                recentOemKill = realKill,
+                oemProfile = xiaomiProfile,
+                confirmedOemStepIds = allXiaomiCriticalIds,
+                lastKillDismissedAtMs = afterKill,
+                oemChecklistAcknowledgedAtMs = afterKill
+            )
+        )
+    }
+
+    @Test
+    fun xiaomiBatterySaverStep_autoChecksFromLiveIgnoringBatteryOptimizations() {
+        val batteryStep = xiaomiProfile.steps.first { it.id == "xiaomi_battery_no_restrictions" }
+        assertFalse(batteryStep.requiresManualConfirmation)
+
+        // Granted live -> auto-satisfied without manual checkbox state.
+        assertTrue(
+            ServiceHealthDiagnostics.isOemStepAutoSatisfied(
+                step = batteryStep,
+                isIgnoringBatteryOptimizations = true
+            )
+        )
+        assertTrue(
+            ServiceHealthDiagnostics.isOemStepSatisfied(
+                step = batteryStep,
+                confirmedOemStepIds = emptySet(),
+                isIgnoringBatteryOptimizations = true
+            )
+        )
+        assertTrue(
+            ServiceHealthDiagnostics.areAllCriticalOemStepsSatisfied(
+                oemProfile = xiaomiProfile,
+                confirmedOemStepIds = setOf("xiaomi_autostart", "xiaomi_bg_popup"),
+                isIgnoringBatteryOptimizations = true
+            )
+        )
+
+        // Not granted live -> not auto-satisfied.
+        assertFalse(
+            ServiceHealthDiagnostics.isOemStepAutoSatisfied(
+                step = batteryStep,
+                isIgnoringBatteryOptimizations = false
+            )
+        )
+        assertFalse(
+            ServiceHealthDiagnostics.areAllCriticalOemStepsSatisfied(
+                oemProfile = xiaomiProfile,
+                confirmedOemStepIds = setOf("xiaomi_autostart", "xiaomi_bg_popup"),
+                isIgnoringBatteryOptimizations = false
+            )
+        )
+        // Other MIUI steps remain manual confirmation; Recents Lock is removed for budget Redmi devices.
+        val autostart = xiaomiProfile.steps.first { it.id == "xiaomi_autostart" }
+        val bgPopup = xiaomiProfile.steps.first { it.id == "xiaomi_bg_popup" }
+        assertTrue(autostart.requiresManualConfirmation)
+        assertTrue(bgPopup.requiresManualConfirmation)
+        assertEquals(3, xiaomiProfile.steps.size)
+        assertFalse(xiaomiProfile.steps.any { it.id == "xiaomi_recents_lock" })
+        assertFalse(xiaomiProfile.steps.any { it.title.contains("Recents", ignoreCase = true) })
     }
 }

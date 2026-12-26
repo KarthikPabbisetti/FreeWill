@@ -9,7 +9,7 @@ import com.example.gemvault.data.local.model.ShortFormPlatform
 data class ShortFormRuleEntity(
     @PrimaryKey
     val platformKey: ShortFormPlatform,
-    val isEnabled: Boolean = true,
+    val isEnabled: Boolean = false,
     val blockMode: ShortFormBlockMode = ShortFormBlockMode.STRICT_BLOCK,
     val dailyLimitMs: Long = 0L,
     val usedTodayMs: Long = 0L,

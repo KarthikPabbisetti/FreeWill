@@ -558,7 +558,7 @@ fun UsageStatsView(
                                             color = colors.textPrimary
                                         )
                                         Text(
-                                            text = "100% on-device analytics — GemVault never uploads usage data.",
+                                            text = "100% on-device analytics — Freewill never uploads usage data.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = colors.textSecondary
                                         )
@@ -1747,7 +1747,7 @@ private fun UsageStatsHelpSheet(
                         color = colors.textPrimary
                     )
                     Text(
-                        text = "GemVault stitches Android UsageEvents strictly from 12:00 AM to 11:59 PM local time and archives daily totals on your device. Tap any app to re-categorize it or set a daily limit.",
+                        text = "Freewill stitches Android UsageEvents strictly from 12:00 AM to 11:59 PM local time and archives daily totals on your device. Tap any app to re-categorize it or set a daily limit.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary
                     )

@@ -1,17 +1,22 @@
 package com.example.gemvault.ui.onboarding
 
 import android.Manifest
+import android.app.NotificationManager
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -19,12 +24,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,19 +45,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccessibilityNew
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.BarChart
-import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -64,19 +67,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import com.example.gemvault.data.local.GemVaultDatabase
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.time.LocalDate
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -96,48 +93,218 @@ import com.example.gemvault.ShortsBlockerService
 import com.example.gemvault.data.local.UserPreferences
 import com.example.gemvault.data.local.UserPreferencesRepository
 import com.example.gemvault.data.usage.UsageStatsStitcher
-import com.example.gemvault.ui.common.formatCompactMinutes
-import com.example.gemvault.ui.common.formatMinuteOfDayAmPm
+import com.example.gemvault.health.OemDeepLinkTarget
+import com.example.gemvault.health.OemDetector
+import com.example.gemvault.health.OemFamily
+import com.example.gemvault.health.OemGuidedStep
+import com.example.gemvault.health.OemLaunchResult
+import com.example.gemvault.health.OemReliabilityProfile
+import com.example.gemvault.health.OemSettingsIntentResolver
+import com.example.gemvault.scheduler.ScheduleAlarmManager
 import com.example.gemvault.ui.theme.GemVaultCard
 import com.example.gemvault.ui.theme.GemVaultNumericStyles
 import com.example.gemvault.ui.theme.GemVaultPrimaryPillButton
-import com.example.gemvault.ui.theme.GemVaultSwitch
 import com.example.gemvault.ui.theme.GemVaultTheme
-import com.example.gemvault.ui.theme.GemVaultUltraFocusCard
 import com.example.gemvault.ui.theme.obsidianForestGlow
 
-private data class OnboardingPermissionsState(
+internal enum class OnboardingPermissionId(
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector
+) {
+    ACCESSIBILITY(
+        title = "Accessibility Service",
+        subtitle = "Blocks Shorts, Reels, websites & apps",
+        icon = Icons.Rounded.AccessibilityNew
+    ),
+    USAGE_ACCESS(
+        title = "Usage Access",
+        subtitle = "Screen time & daily app limits",
+        icon = Icons.Rounded.BarChart
+    ),
+    OVERLAY(
+        title = "Display Over Other Apps",
+        subtitle = "Calm Lock & Floating Timer",
+        icon = Icons.Rounded.Layers
+    ),
+    NOTIFICATIONS(
+        title = "Notifications",
+        subtitle = "Live Focus timer",
+        icon = Icons.Rounded.NotificationsActive
+    ),
+    DEVICE_ADMIN(
+        title = "Device Admin",
+        subtitle = "Uninstall protection & Strict Mode",
+        icon = Icons.Rounded.AdminPanelSettings
+    ),
+    EXACT_ALARMS(
+        title = "Alarms & Reminders",
+        subtitle = "Exact Focus schedules",
+        icon = Icons.Rounded.Alarm
+    ),
+    UNRESTRICTED_BATTERY(
+        title = "Unrestricted Battery",
+        subtitle = "Prevents background kills",
+        icon = Icons.Rounded.BatteryChargingFull
+    ),
+    DND_ACCESS(
+        title = "Do Not Disturb Access",
+        subtitle = "Auto-silences distractions during Focus",
+        icon = Icons.Rounded.DoNotDisturbOn
+    )
+}
+
+internal data class OnboardingPermissionsState(
     val hasAccessibility: Boolean = false,
     val hasUsageAccess: Boolean = false,
     val hasOverlay: Boolean = false,
     val hasNotifications: Boolean = false,
-    val hasDeviceAdmin: Boolean = false
+    val hasDeviceAdmin: Boolean = false,
+    val hasExactAlarms: Boolean = false,
+    val hasUnrestrictedBattery: Boolean = false,
+    val hasDndAccess: Boolean = false,
+    val requiredOemSteps: List<OemGuidedStep> = emptyList(),
+    val confirmedOemStepIds: Set<String> = emptySet()
 ) {
-    val allMandatoryGranted: Boolean
-        get() = hasAccessibility && hasUsageAccess && hasOverlay && hasNotifications
+    fun isGranted(id: OnboardingPermissionId): Boolean = when (id) {
+        OnboardingPermissionId.ACCESSIBILITY -> hasAccessibility
+        OnboardingPermissionId.USAGE_ACCESS -> hasUsageAccess
+        OnboardingPermissionId.OVERLAY -> hasOverlay
+        OnboardingPermissionId.NOTIFICATIONS -> hasNotifications
+        OnboardingPermissionId.DEVICE_ADMIN -> hasDeviceAdmin
+        OnboardingPermissionId.EXACT_ALARMS -> hasExactAlarms
+        OnboardingPermissionId.UNRESTRICTED_BATTERY -> hasUnrestrictedBattery
+        OnboardingPermissionId.DND_ACCESS -> hasDndAccess
+    }
+
+    fun isOemStepConfirmed(step: OemGuidedStep): Boolean =
+        step.id in confirmedOemStepIds
+
+    val totalCount: Int
+        get() = OnboardingPermissionId.entries.size + requiredOemSteps.size
+
+    val grantedCount: Int
+        get() = OnboardingPermissionId.entries.count(::isGranted) +
+            requiredOemSteps.count(::isOemStepConfirmed)
+
+    val nextMissing: OnboardingPermissionId?
+        get() = OnboardingPermissionId.entries.firstOrNull { !isGranted(it) }
+
+    val nextMissingOemStep: OemGuidedStep?
+        get() = requiredOemSteps.firstOrNull { !isOemStepConfirmed(it) }
+
+    val canFinish: Boolean
+        get() = nextMissing == null && nextMissingOemStep == null
+}
+
+internal val ONBOARDING_OEM_TARGETS: Set<OemDeepLinkTarget> = setOf(
+    OemDeepLinkTarget.XIAOMI_AUTOSTART,
+    OemDeepLinkTarget.XIAOMI_BACKGROUND_POPUP,
+    OemDeepLinkTarget.OPPO_REALME_ONEPLUS_AUTOSTART,
+    OemDeepLinkTarget.VIVO_IQOO_AUTOSTART
+)
+
+internal fun onboardingOemStepsForProfile(profile: OemReliabilityProfile): List<OemGuidedStep> =
+    profile.steps.filter { it.target in ONBOARDING_OEM_TARGETS }
+
+internal fun onboardingOemStepTitle(step: OemGuidedStep): String = when (step.target) {
+    OemDeepLinkTarget.XIAOMI_AUTOSTART -> "Enable Autostart (MIUI)"
+    OemDeepLinkTarget.XIAOMI_BACKGROUND_POPUP -> "Allow Background Pop-up Windows (MIUI)"
+    else -> step.title
+}
+
+internal fun onboardingOemStepSubtitle(step: OemGuidedStep): String = when (step.target) {
+    OemDeepLinkTarget.XIAOMI_AUTOSTART ->
+        "Required on Redmi/Xiaomi so protection survives background kills. MIUI doesn't let apps check this automatically — tap Open Settings, turn it ON, then confirm."
+    OemDeepLinkTarget.XIAOMI_BACKGROUND_POPUP ->
+        "Normal pop-up alone isn't enough on MIUI — enable 'Display pop-up windows while running in the background', then confirm."
+    else -> step.summary
+}
+
+internal fun onboardingOemCtaLabel(step: OemGuidedStep, grantedCount: Int, totalCount: Int): String =
+    when (step.target) {
+        OemDeepLinkTarget.XIAOMI_AUTOSTART ->
+            "Open Autostart Settings ($grantedCount/$totalCount)"
+        OemDeepLinkTarget.XIAOMI_BACKGROUND_POPUP ->
+            "Open Background Pop-up Settings ($grantedCount/$totalCount)"
+        else ->
+            "Open ${step.title} ($grantedCount/$totalCount)"
+    }
+
+internal fun onboardingPrimaryCtaLabel(
+    step: Int,
+    permState: OnboardingPermissionsState
+): String = if (step == 0) {
+    "Get started"
+} else {
+    val nextPerm = permState.nextMissing
+    val nextOem = permState.nextMissingOemStep
+    when {
+        nextPerm != null ->
+            "Allow ${nextPerm.title} (${permState.grantedCount}/${permState.totalCount})"
+        nextOem != null ->
+            onboardingOemCtaLabel(nextOem, permState.grantedCount, permState.totalCount)
+        else ->
+            "Finish & Enter Freewill"
+    }
 }
 
 private fun readOnboardingPermissions(context: Context): OnboardingPermissionsState {
     val appContext = context.applicationContext
-    val dpm = appContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+    val dpm = runCatching {
+        appContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+    }.getOrNull()
     val adminComponent = ComponentName(appContext, AppDeviceAdminReceiver::class.java)
+    val powerManager = runCatching {
+        appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    }.getOrNull()
+    val notificationManager = runCatching {
+        appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+    }.getOrNull()
+
     val hasNotifications = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        ContextCompat.checkSelfPermission(
-            appContext,
-            Manifest.permission.POST_NOTIFICATIONS
-        ) == PackageManager.PERMISSION_GRANTED
+        runCatching {
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
     } else {
         true
     }
+
+    val hasExactAlarms = runCatching {
+        ScheduleAlarmManager.canScheduleExactAlarms(appContext)
+    }.getOrDefault(false)
+
+    val hasUnrestrictedBattery = runCatching {
+        powerManager?.isIgnoringBatteryOptimizations(appContext.packageName) == true
+    }.getOrDefault(false)
+
+    val hasDndAccess = runCatching {
+        notificationManager?.isNotificationPolicyAccessGranted == true
+    }.getOrDefault(false)
+
     return OnboardingPermissionsState(
-        hasAccessibility = DetoxShieldController.isAccessibilityServiceEnabled(
-            appContext,
-            ShortsBlockerService::class.java
-        ),
-        hasUsageAccess = UsageStatsStitcher.hasUsageAccess(appContext),
-        hasOverlay = Settings.canDrawOverlays(appContext),
+        hasAccessibility = runCatching {
+            DetoxShieldController.isAccessibilityServiceEnabled(
+                appContext,
+                ShortsBlockerService::class.java
+            )
+        }.getOrDefault(false),
+        hasUsageAccess = runCatching {
+            UsageStatsStitcher.hasUsageAccess(appContext)
+        }.getOrDefault(false),
+        hasOverlay = runCatching {
+            Settings.canDrawOverlays(appContext)
+        }.getOrDefault(false),
         hasNotifications = hasNotifications,
-        hasDeviceAdmin = dpm.isAdminActive(adminComponent)
+        hasDeviceAdmin = runCatching {
+            dpm?.isAdminActive(adminComponent) == true
+        }.getOrDefault(false),
+        hasExactAlarms = hasExactAlarms,
+        hasUnrestrictedBattery = hasUnrestrictedBattery,
+        hasDndAccess = hasDndAccess
     )
 }
 
@@ -145,48 +312,35 @@ private fun readOnboardingPermissions(context: Context): OnboardingPermissionsSt
 fun OnboardingScreen(
     prefs: UserPreferences,
     onSetStep: (Int) -> Unit,
-    onSaveExamAndYear: (String, Int) -> Unit,
-    onSaveGoalAndSchedule: (goalMinutes: Int, startMinute: Int, endMinute: Int, isStrict: Boolean) -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onRequestUsageAccess: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRequestDeviceAdmin: () -> Unit,
-    onCompleteOnboarding: () -> Unit
+    onRequestExactAlarmPermission: () -> Unit,
+    onRequestBatteryOptimizationSettings: () -> Unit,
+    onRequestDndPermission: () -> Unit,
+    onCompleteOnboarding: () -> Unit,
+    oemProfile: OemReliabilityProfile = OemDetector.detectCurrentDeviceProfile(),
+    confirmedOemStepIds: Set<String> = emptySet(),
+    onToggleOemStepConfirmed: (stepId: String, confirmed: Boolean) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val colors = GemVaultTheme.colors
-    var selectedExam by rememberSaveable(prefs.selectedExam) { mutableStateOf(prefs.selectedExam) }
-    var targetYear by rememberSaveable(prefs.targetYear) { mutableIntStateOf(prefs.targetYear) }
-    var goalMinutes by rememberSaveable(prefs.dailyFocusGoalMinutes) {
-        mutableIntStateOf(prefs.dailyFocusGoalMinutes)
-    }
-    var scheduleStartMinute by rememberSaveable { mutableIntStateOf(360) } // 06:00 AM
-    var scheduleEndMinute by rememberSaveable { mutableIntStateOf(480) }   // 08:00 AM
-    var scheduleStrict by rememberSaveable { mutableStateOf(false) }
-    var scheduleEditedInSession by rememberSaveable { mutableStateOf(false) }
+    val oemSteps = remember(oemProfile) { onboardingOemStepsForProfile(oemProfile) }
 
-    LaunchedEffect(Unit) {
-        if (!scheduleEditedInSession) {
-            val persisted = withContext(Dispatchers.IO) {
-                GemVaultDatabase.getInstance(context.applicationContext)
-                    .scheduleDao()
-                    .getById(1L)
-            }
-            if (persisted != null && !scheduleEditedInSession) {
-                scheduleStartMinute = persisted.startMinuteOfDay
-                scheduleEndMinute = persisted.endMinuteOfDay
-                scheduleStrict = persisted.isStrict
-            }
-        }
+    var rawPermState by remember { mutableStateOf(readOnboardingPermissions(context)) }
+    val permState = remember(rawPermState, oemSteps, confirmedOemStepIds) {
+        rawPermState.copy(
+            requiredOemSteps = oemSteps,
+            confirmedOemStepIds = confirmedOemStepIds
+        )
     }
-
-    var permState by remember { mutableStateOf(readOnboardingPermissions(context)) }
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         val updated = readOnboardingPermissions(context)
-        permState = updated
+        rawPermState = updated
         if (!granted && !updated.hasNotifications && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
                 putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
@@ -195,20 +349,63 @@ fun OnboardingScreen(
         }
     }
 
+    // Re-check all live Android permissions on resume; MIUI items require explicit user confirmation.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                permState = readOnboardingPermissions(context)
+                rawPermState = readOnboardingPermissions(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val launchPermission: (OnboardingPermissionId) -> Unit = { id ->
+        when (id) {
+            OnboardingPermissionId.ACCESSIBILITY -> onOpenAccessibilitySettings()
+            OnboardingPermissionId.USAGE_ACCESS -> onRequestUsageAccess()
+            OnboardingPermissionId.OVERLAY -> onRequestOverlayPermission()
+            OnboardingPermissionId.NOTIFICATIONS -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    }
+                    runCatching { context.startActivity(intent) }
+                }
+            }
+            OnboardingPermissionId.DEVICE_ADMIN -> onRequestDeviceAdmin()
+            OnboardingPermissionId.EXACT_ALARMS -> {
+                val res = OemSettingsIntentResolver.launchTarget(
+                    context,
+                    OemDeepLinkTarget.ANDROID_EXACT_ALARM_SETTINGS
+                )
+                if (res is OemLaunchResult.Failed) {
+                    onRequestExactAlarmPermission()
+                }
+            }
+            OnboardingPermissionId.UNRESTRICTED_BATTERY -> {
+                val res = OemSettingsIntentResolver.launchTarget(
+                    context,
+                    OemDeepLinkTarget.ANDROID_IGNORE_BATTERY_OPTIMIZATIONS
+                )
+                if (res is OemLaunchResult.Failed) {
+                    onRequestBatteryOptimizationSettings()
+                }
+            }
+            OnboardingPermissionId.DND_ACCESS -> onRequestDndPermission()
+        }
+    }
+
+    val launchOemStep: (OemGuidedStep) -> Unit = { oemStep ->
+        OemSettingsIntentResolver.launchTarget(context, oemStep.target)
+    }
+
     val step = prefs.onboardingStep.coerceIn(0, UserPreferencesRepository.MAX_ONBOARDING_STEP)
 
     BackHandler(enabled = step > 0) {
-        onSetStep(step - 1)
+        onSetStep(0)
     }
 
     Column(
@@ -217,17 +414,17 @@ fun OnboardingScreen(
             .obsidianForestGlow()
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = 16.dp)
     ) {
-        // Top Header with Back / Progress (Skip removed; mandatory 5-step flow)
+        // Top Header with Back & 2-Step Indicator
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 8.dp, bottom = 12.dp),
+                .padding(top = 8.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (step > 0) {
-                IconButton(onClick = { onSetStep(step - 1) }) {
+                IconButton(onClick = { onSetStep(0) }) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back",
@@ -243,7 +440,7 @@ fun OnboardingScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "STEP ${step + 1} OF 5",
+                    text = "STEP ${step + 1} OF 2",
                     style = GemVaultNumericStyles.BadgeCount,
                     color = colors.textSecondary,
                     maxLines = 1,
@@ -252,7 +449,7 @@ fun OnboardingScreen(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 LinearProgressIndicator(
-                    progress = { (step + 1) / 5f },
+                    progress = { (step + 1) / 2f },
                     modifier = Modifier
                         .width(120.dp)
                         .height(5.dp)
@@ -273,101 +470,42 @@ fun OnboardingScreen(
             transitionSpec = { fadeIn() togetherWith fadeOut() },
             label = "onboarding_step"
         ) { currentStep ->
-            when (currentStep) {
-                0 -> WelcomeStep()
-                1 -> ExamAndYearStep(
-                    selectedExam = selectedExam,
-                    targetYear = targetYear,
-                    onSelectExam = {
-                        selectedExam = it
-                        onSaveExamAndYear(it, targetYear)
-                    },
-                    onSelectYear = {
-                        targetYear = it
-                        onSaveExamAndYear(selectedExam, it)
-                    }
-                )
-                2 -> GoalAndFirstScheduleStep(
-                    goalMinutes = goalMinutes,
-                    onGoalMinutesChange = { goalMinutes = it.coerceIn(30, 960) },
-                    scheduleStartMinute = scheduleStartMinute,
-                    scheduleEndMinute = scheduleEndMinute,
-                    onSelectSlot = { start, end ->
-                        scheduleEditedInSession = true
-                        scheduleStartMinute = start
-                        scheduleEndMinute = end
-                    },
-                    scheduleStrict = scheduleStrict,
-                    onStrictChange = {
-                        scheduleEditedInSession = true
-                        scheduleStrict = it
-                    }
-                )
-                3 -> DoneStep(
-                    selectedExam = selectedExam,
-                    targetYear = targetYear,
-                    goalMinutes = goalMinutes,
-                    scheduleStartMinute = scheduleStartMinute,
-                    scheduleEndMinute = scheduleEndMinute,
-                    scheduleStrict = scheduleStrict
-                )
-                else -> ActivatePermissionsStep(
+            if (currentStep == 0) {
+                WelcomeStep()
+            } else {
+                ActivatePermissionsStep(
                     permState = permState,
-                    onAllowAccessibility = onOpenAccessibilitySettings,
-                    onAllowUsageAccess = onRequestUsageAccess,
-                    onAllowOverlay = onRequestOverlayPermission,
-                    onAllowNotifications = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else {
-                            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                            }
-                            runCatching { context.startActivity(intent) }
-                        }
-                    },
-                    onAllowDeviceAdmin = onRequestDeviceAdmin
+                    onAllowPermission = launchPermission,
+                    oemProfile = oemProfile,
+                    oemSteps = oemSteps,
+                    confirmedOemStepIds = confirmedOemStepIds,
+                    onOpenOemStep = launchOemStep,
+                    onToggleOemStepConfirmed = onToggleOemStepConfirmed
                 )
             }
         }
 
-        // Pinned CTA Footer
+        // Pinned CTA Footer (above 3-button nav bars via navigationBarsPadding on parent)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 12.dp, bottom = 20.dp)
+                .padding(top = 10.dp, bottom = 16.dp)
         ) {
-            val buttonLabel = when (step) {
-                0 -> "Get started"
-                1 -> "Continue"
-                2 -> "Save goal & schedule"
-                3 -> "Next"
-                else -> "Finish & Enter GemVault"
-            }
-            val buttonEnabled = if (step == 4) permState.allMandatoryGranted else true
+            val buttonLabel = onboardingPrimaryCtaLabel(step, permState)
             GemVaultPrimaryPillButton(
                 text = buttonLabel,
-                enabled = buttonEnabled,
+                enabled = true,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
-                    when (step) {
-                        0 -> onSetStep(1)
-                        1 -> {
-                            onSaveExamAndYear(selectedExam, targetYear)
-                            onSetStep(2)
-                        }
-                        2 -> {
-                            onSaveGoalAndSchedule(
-                                goalMinutes,
-                                scheduleStartMinute,
-                                scheduleEndMinute,
-                                scheduleStrict
-                            )
-                            onSetStep(3)
-                        }
-                        3 -> onSetStep(4)
-                        else -> if (permState.allMandatoryGranted) {
-                            onCompleteOnboarding()
+                    if (step == 0) {
+                        onSetStep(1)
+                    } else {
+                        val nextMissing = permState.nextMissing
+                        val nextOem = permState.nextMissingOemStep
+                        when {
+                            nextMissing != null -> launchPermission(nextMissing)
+                            nextOem != null -> launchOemStep(nextOem)
+                            else -> onCompleteOnboarding()
                         }
                     }
                 }
@@ -386,7 +524,6 @@ private fun WelcomeStep() {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(modifier = Modifier.height(12.dp))
-        // Regain-inspired ring & shield emblem
         Box(
             modifier = Modifier.size(132.dp),
             contentAlignment = Alignment.Center
@@ -461,6 +598,8 @@ private fun WelcomeStep() {
                 subtitle = "Reboot-safe timers and uninstall guards keep you locked in."
             )
         }
+
+        Spacer(modifier = Modifier.height(12.dp))
     }
 }
 
@@ -505,285 +644,301 @@ private fun WelcomeFeatureRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ExamAndYearStep(
-    selectedExam: String,
-    targetYear: Int,
-    onSelectExam: (String) -> Unit,
-    onSelectYear: (Int) -> Unit
+private fun ActivatePermissionsStep(
+    permState: OnboardingPermissionsState,
+    onAllowPermission: (OnboardingPermissionId) -> Unit,
+    oemProfile: OemReliabilityProfile,
+    oemSteps: List<OemGuidedStep>,
+    confirmedOemStepIds: Set<String>,
+    onOpenOemStep: (OemGuidedStep) -> Unit,
+    onToggleOemStepConfirmed: (stepId: String, confirmed: Boolean) -> Unit
 ) {
     val colors = GemVaultTheme.colors
-    val baseYear = remember { LocalDate.now().year }
-    val years = remember(baseYear) { (0..3).map { baseYear + it } }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-    ) {
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = "Choose your\nfocus track",
-            style = MaterialTheme.typography.headlineLarge,
-            color = colors.textPrimary
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "Personalizes your subject tags and daily focus target.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.textSecondary
-        )
-
-        Spacer(modifier = Modifier.height(22.dp))
-
-        Text(
-            text = "EXAM OR TRACK",
-            style = MaterialTheme.typography.labelMedium,
-            color = colors.textSecondary
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            UserPreferencesRepository.EXAM_OPTIONS.forEach { exam ->
-                val isSelected = selectedExam == exam
-                Surface(
-                    onClick = { onSelectExam(exam) },
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (isSelected) colors.segmentedSelectedFill else colors.cardSurface,
-                    border = BorderStroke(
-                        width = if (isSelected) 1.5.dp else 1.dp,
-                        color = if (isSelected) colors.primaryAccent else colors.cardBorder
-                    )
-                ) {
-                    Text(
-                        text = exam,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) colors.segmentedSelectedText else colors.textPrimary,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(26.dp))
-
-        Text(
-            text = "TARGET YEAR",
-            style = MaterialTheme.typography.labelMedium,
-            color = colors.textSecondary
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            years.forEach { year ->
-                val isSelected = targetYear == year
-                Surface(
-                    onClick = { onSelectYear(year) },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (isSelected) colors.segmentedSelectedFill else colors.cardSurface,
-                    border = BorderStroke(
-                        width = if (isSelected) 1.5.dp else 1.dp,
-                        color = if (isSelected) colors.primaryAccent else colors.cardBorder
-                    )
-                ) {
-                    Box(
-                        modifier = Modifier.padding(vertical = 14.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = year.toString(),
-                            style = GemVaultNumericStyles.BadgeCount,
-                            color = if (isSelected) colors.segmentedSelectedText else colors.textPrimary
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        GemVaultCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = colors.primaryAccent
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = "Subject tags (Physics, Chemistry, Maths, Computer Science) are pre-loaded so you can track hours per subject right away.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun GoalAndFirstScheduleStep(
-    goalMinutes: Int,
-    onGoalMinutesChange: (Int) -> Unit,
-    scheduleStartMinute: Int,
-    scheduleEndMinute: Int,
-    onSelectSlot: (Int, Int) -> Unit,
-    scheduleStrict: Boolean,
-    onStrictChange: (Boolean) -> Unit
-) {
-    val colors = GemVaultTheme.colors
-    val goalPresets = listOf(240, 360, 480, 600, 720)
-    val slotPresets = listOf(
-        Triple("05:30 - 07:30 AM", 330, 450),
-        Triple("06:00 - 08:00 AM", 360, 480),
-        Triple("07:00 - 09:00 AM", 420, 540),
-        Triple("09:00 - 11:00 PM", 1260, 1380)
+    val nextMissing = permState.nextMissing
+    val nextMissingOemStep = if (nextMissing == null) permState.nextMissingOemStep else null
+    val animatedProgress by animateFloatAsState(
+        targetValue = permState.grantedCount.toFloat() / permState.totalCount.toFloat(),
+        animationSpec = tween(durationMillis = 350),
+        label = "perm_progress"
     )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = "Daily goal &\nfirst routine",
+            text = "Activate Permissions",
             style = MaterialTheme.typography.headlineLarge,
             color = colors.textPrimary
         )
+        Text(
+            text = if (oemSteps.isEmpty()) {
+                "Grant all 8 required permissions below so blocking, exact schedules, and background focus timers work reliably."
+            } else {
+                "Complete all ${permState.totalCount} setup steps below (8 Android permissions + ${oemSteps.size} ${oemProfile.displayName.substringBefore(" (")} settings) so protection stays reliable."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.textSecondary
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = colors.segmentedSelectedFill.copy(alpha = 0.3f),
+            border = BorderStroke(1.dp, colors.primaryAccent.copy(alpha = 0.45f))
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = colors.primaryAccentBright,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "100% offline — zero internet permission. Everything you enable stays strictly on your phone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textPrimary
+                )
+            }
+        }
 
-        GemVaultCard {
-            Text(
-                text = "DAILY FOCUS GOAL",
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.textSecondary
-            )
-            Spacer(modifier = Modifier.height(10.dp))
+        // Compact Progress Summary Card
+        GemVaultCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 16.dp,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    onClick = { onGoalMinutesChange(goalMinutes - 30) },
-                    shape = CircleShape,
-                    color = colors.elevatedSheet,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Remove, contentDescription = "Decrease goal", tint = colors.textPrimary)
-                    }
-                }
                 Text(
-                    text = formatCompactMinutes(goalMinutes),
-                    style = GemVaultNumericStyles.RingStat,
-                    color = colors.primaryAccentBright
+                    text = if (oemSteps.isEmpty()) {
+                        "${permState.grantedCount} of ${permState.totalCount} permissions enabled"
+                    } else {
+                        "${permState.grantedCount} of ${permState.totalCount} setup steps complete"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (permState.canFinish) colors.primaryAccentBright else colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
-                Surface(
-                    onClick = { onGoalMinutesChange(goalMinutes + 30) },
-                    shape = CircleShape,
-                    color = colors.actionCircleFill,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Increase goal", tint = colors.actionCircleIcon)
-                    }
+                if (permState.canFinish) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "All granted",
+                        tint = colors.primaryAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
-            Spacer(modifier = Modifier.height(14.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                goalPresets.forEach { preset ->
-                    val selected = goalMinutes == preset
-                    Surface(
-                        onClick = { onGoalMinutesChange(preset) },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(100.dp),
-                        color = if (selected) colors.segmentedSelectedFill else colors.elevatedSheet,
-                        border = BorderStroke(1.dp, if (selected) colors.primaryAccent else colors.cardBorder)
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = formatCompactMinutes(preset),
-                                style = GemVaultNumericStyles.BadgeCount,
-                                color = if (selected) colors.segmentedSelectedText else colors.textSecondary
-                            )
-                        }
-                    }
-                }
+            Spacer(modifier = Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { animatedProgress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(7.dp)
+                    .clip(RoundedCornerShape(100.dp)),
+                color = colors.primaryAccent,
+                trackColor = colors.ringTrack,
+                strokeCap = StrokeCap.Round
+            )
+        }
+
+        Spacer(modifier = Modifier.height(2.dp))
+
+        OnboardingPermissionId.entries.forEach { id ->
+            val isGranted = permState.isGranted(id)
+            val isNextUp = id == nextMissing
+            PermissionOnboardingCard(
+                icon = id.icon,
+                title = id.title,
+                subtitle = id.subtitle,
+                isGranted = isGranted,
+                isNextUp = isNextUp,
+                onAllowClick = { onAllowPermission(id) }
+            )
+        }
+
+        if (oemSteps.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = if (oemProfile.family == OemFamily.XIAOMI_HYPEROS_MIUI) {
+                    "Xiaomi / MIUI Anti-Kill Setup"
+                } else {
+                    "${oemProfile.displayName.substringBefore(" (")} Anti-Kill Setup"
+                },
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = colors.textPrimary
+            )
+            Text(
+                text = if (oemProfile.family == OemFamily.XIAOMI_HYPEROS_MIUI) {
+                    "MIUI doesn't let apps check these automatically — tap Open Settings, turn them ON, then tick \"I turned it on\"."
+                } else {
+                    "Your phone doesn't let apps check these automatically — tap Open Settings, turn them ON, then tick \"I turned it on\"."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary
+            )
+            oemSteps.forEach { step ->
+                val isConfirmed = step.id in confirmedOemStepIds
+                val isNextUp = nextMissingOemStep?.id == step.id
+                OemOnboardingCard(
+                    step = step,
+                    title = onboardingOemStepTitle(step),
+                    subtitle = onboardingOemStepSubtitle(step),
+                    isConfirmed = isConfirmed,
+                    isNextUp = isNextUp,
+                    onOpenSettingsClick = { onOpenOemStep(step) },
+                    onToggleConfirmed = { checked -> onToggleOemStepConfirmed(step.id, checked) }
+                )
             }
         }
 
-        GemVaultCard {
+        Spacer(modifier = Modifier.height(6.dp))
+    }
+}
+
+@Composable
+private fun OemOnboardingCard(
+    step: OemGuidedStep,
+    title: String,
+    subtitle: String,
+    isConfirmed: Boolean,
+    isNextUp: Boolean,
+    onOpenSettingsClick: () -> Unit,
+    onToggleConfirmed: (Boolean) -> Unit
+) {
+    val colors = GemVaultTheme.colors
+    val icon = when (step.target) {
+        OemDeepLinkTarget.XIAOMI_BACKGROUND_POPUP -> Icons.Rounded.Layers
+        else -> Icons.Rounded.BatteryChargingFull
+    }
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isNextUp -> colors.primaryAccent
+            isConfirmed -> colors.primaryAccent.copy(alpha = 0.7f)
+            else -> colors.warningAmber.copy(alpha = 0.6f)
+        },
+        animationSpec = tween(250),
+        label = "oem_card_border"
+    )
+    val containerColor by animateColorAsState(
+        targetValue = if (isNextUp) {
+            colors.segmentedSelectedFill.copy(alpha = 0.38f)
+        } else {
+            colors.cardSurface
+        },
+        animationSpec = tween(250),
+        label = "oem_card_bg"
+    )
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (isConfirmed) Modifier.alpha(0.85f) else Modifier),
+        shape = RoundedCornerShape(18.dp),
+        color = containerColor,
+        border = BorderStroke(
+            width = if (isNextUp) 1.5.dp else 1.dp,
+            color = borderColor
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
-                Text(
-                    text = "📚",
-                    style = MaterialTheme.typography.headlineMedium
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = onboardingScheduleTitle(scheduleStartMinute),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = "${formatMinuteOfDayAmPm(scheduleStartMinute)} - ${formatMinuteOfDayAmPm(scheduleEndMinute)} • Daily",
-                        style = GemVaultNumericStyles.BadgeCount,
-                        color = colors.primaryAccentBright
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isConfirmed || isNextUp) colors.segmentedSelectedFill else colors.elevatedSheet
+                        )
+                        .border(
+                            1.dp,
+                            if (isConfirmed || isNextUp) colors.primaryAccent else colors.warningAmber,
+                            CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (isConfirmed || isNextUp) colors.segmentedSelectedText else colors.warningAmber,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
-            }
 
-            Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.width(10.dp))
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                slotPresets.chunked(2).forEach { pair ->
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isConfirmed) colors.textSecondary else colors.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        pair.forEach { (label, start, end) ->
-                            val selected = scheduleStartMinute == start && scheduleEndMinute == end
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        if (selected) colors.segmentedSelectedFill else colors.elevatedSheet
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (selected) colors.primaryAccent else colors.cardBorder,
-                                        RoundedCornerShape(12.dp)
-                                    )
-                                    .clickable { onSelectSlot(start, end) }
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
+                        Surface(
+                            shape = RoundedCornerShape(100.dp),
+                            color = if (isConfirmed) colors.segmentedSelectedFill else colors.elevatedSheet,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isConfirmed) colors.primaryAccent else colors.cardBorder
+                            )
+                        ) {
+                            Text(
+                                text = if (isConfirmed) "Confirmed" else "Required",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isConfirmed) colors.segmentedSelectedText else colors.primaryAccentBright,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (isNextUp) {
+                            Surface(
+                                shape = RoundedCornerShape(100.dp),
+                                color = colors.primaryAccent.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, colors.primaryAccent)
                             ) {
                                 Text(
-                                    text = label,
-                                    style = GemVaultNumericStyles.BadgeCount,
-                                    color = if (selected) colors.segmentedSelectedText else colors.textSecondary
+                                    text = "Up next",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.primaryAccentBright,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
                         }
@@ -791,210 +946,52 @@ private fun GoalAndFirstScheduleStep(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Surface(
+                    onClick = onOpenSettingsClick,
+                    shape = RoundedCornerShape(100.dp),
+                    color = if (isNextUp) colors.actionCircleFill else colors.elevatedSheet,
+                    border = if (isNextUp) null else BorderStroke(1.dp, colors.cardBorder)
+                ) {
                     Text(
-                        text = "Strict schedule lock",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = colors.textPrimary
-                    )
-                    Text(
-                        text = "Blocks pausing or skipping once started",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary
+                        text = "Open Settings",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isNextUp) colors.actionCircleIcon else colors.textPrimary,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                     )
                 }
-                GemVaultSwitch(
-                    checked = scheduleStrict,
-                    onCheckedChange = onStrictChange
-                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = isConfirmed,
+                        onCheckedChange = onToggleConfirmed,
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = colors.primaryAccent,
+                            uncheckedColor = colors.textMuted
+                        )
+                    )
+                    Text(
+                        text = "I turned it on",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isConfirmed) colors.primaryAccentBright else colors.textPrimary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
-    }
-}
-
-@Composable
-private fun DoneStep(
-    selectedExam: String,
-    targetYear: Int,
-    goalMinutes: Int,
-    scheduleStartMinute: Int,
-    scheduleEndMinute: Int,
-    scheduleStrict: Boolean
-) {
-    val colors = GemVaultTheme.colors
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Spacer(modifier = Modifier.height(20.dp))
-        Box(
-            modifier = Modifier
-                .size(84.dp)
-                .clip(CircleShape)
-                .background(colors.segmentedSelectedFill),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.CheckCircle,
-                contentDescription = null,
-                tint = colors.segmentedSelectedText,
-                modifier = Modifier.size(48.dp)
-            )
-        }
-        Spacer(modifier = Modifier.height(20.dp))
-        Text(
-            text = "Your Focus Vault\nis ready",
-            style = MaterialTheme.typography.headlineLarge,
-            color = colors.textPrimary,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "Everything is saved locally on your device.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.textSecondary
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-
-        GemVaultCard {
-            SummaryRow("Exam Track", "$selectedExam $targetYear")
-            Spacer(modifier = Modifier.height(12.dp))
-            SummaryRow("Daily Focus Goal", formatCompactMinutes(goalMinutes))
-            Spacer(modifier = Modifier.height(12.dp))
-            SummaryRow(
-                "First Schedule",
-                "${onboardingScheduleTitle(scheduleStartMinute)} (${formatMinuteOfDayAmPm(scheduleStartMinute)} - ${formatMinuteOfDayAmPm(scheduleEndMinute)})"
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            SummaryRow("Strict Mode", if (scheduleStrict) "Enabled" else "Flexible")
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        GemVaultUltraFocusCard(
-            title = "Pro Tip: Shorts & Reels Shield",
-            subtitle = "Turn on Accessibility in the Blocks tab anytime to auto-exit YouTube Shorts & Instagram Reels.",
-            trailing = {
-                Icon(
-                    imageVector = Icons.Rounded.Bolt,
-                    contentDescription = null,
-                    tint = colors.ultraFocusOnCard
-                )
-            }
-        )
-    }
-}
-
-private fun onboardingScheduleTitle(startMinuteOfDay: Int): String =
-    if (startMinuteOfDay >= 18 * 60) "Evening Study" else "Morning Study"
-
-@Composable
-private fun SummaryRow(label: String, value: String) {
-    val colors = GemVaultTheme.colors
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.textSecondary,
-            modifier = Modifier.weight(1f).padding(end = 12.dp)
-        )
-        Text(
-            text = value,
-            style = GemVaultNumericStyles.BadgeCount,
-            color = colors.textPrimary,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun ActivatePermissionsStep(
-    permState: OnboardingPermissionsState,
-    onAllowAccessibility: () -> Unit,
-    onAllowUsageAccess: () -> Unit,
-    onAllowOverlay: () -> Unit,
-    onAllowNotifications: () -> Unit,
-    onAllowDeviceAdmin: () -> Unit
-) {
-    val colors = GemVaultTheme.colors
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "Activate Permissions",
-            style = MaterialTheme.typography.headlineLarge,
-            color = colors.textPrimary
-        )
-        Text(
-            text = "Enable the core shields below so App Limits, Shorts blocking, and Focus timers work with 100% reliability.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.textSecondary
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-
-        PermissionOnboardingCard(
-            icon = Icons.Rounded.AccessibilityNew,
-            title = "Accessibility Service",
-            subtitle = "App, Shorts & Website blocking",
-            badgeLabel = "Required",
-            isGranted = permState.hasAccessibility,
-            onAllowClick = onAllowAccessibility
-        )
-
-        PermissionOnboardingCard(
-            icon = Icons.Rounded.BarChart,
-            title = "Usage Access",
-            subtitle = "Screen Time & App Limits",
-            badgeLabel = "Required",
-            isGranted = permState.hasUsageAccess,
-            onAllowClick = onAllowUsageAccess
-        )
-
-        PermissionOnboardingCard(
-            icon = Icons.Rounded.Layers,
-            title = "Display Over Other Apps",
-            subtitle = "Calm Lock & Floating Timer",
-            badgeLabel = "Required",
-            isGranted = permState.hasOverlay,
-            onAllowClick = onAllowOverlay
-        )
-
-        PermissionOnboardingCard(
-            icon = Icons.Rounded.NotificationsActive,
-            title = "Notifications",
-            subtitle = "Live Focus Timer",
-            badgeLabel = "Required",
-            isGranted = permState.hasNotifications,
-            onAllowClick = onAllowNotifications
-        )
-
-        PermissionOnboardingCard(
-            icon = Icons.Rounded.AdminPanelSettings,
-            title = "Device Admin / Strict Mode",
-            subtitle = "Prevents Strict Mode permission popups mid-session",
-            badgeLabel = "Optional",
-            isGranted = permState.hasDeviceAdmin,
-            onAllowClick = onAllowDeviceAdmin
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
     }
 }
 
@@ -1003,28 +1000,60 @@ private fun PermissionOnboardingCard(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    badgeLabel: String,
     isGranted: Boolean,
+    isNextUp: Boolean,
     onAllowClick: () -> Unit
 ) {
     val colors = GemVaultTheme.colors
-    GemVaultCard(
-        modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 20.dp,
-        contentPadding = PaddingValues(16.dp)
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isNextUp -> colors.primaryAccent
+            isGranted -> colors.cardBorder
+            else -> colors.cardBorder
+        },
+        animationSpec = tween(250),
+        label = "perm_card_border"
+    )
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            isNextUp -> colors.segmentedSelectedFill.copy(alpha = 0.38f)
+            else -> colors.cardSurface
+        },
+        animationSpec = tween(250),
+        label = "perm_card_bg"
+    )
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (isGranted) Modifier.alpha(0.82f) else Modifier),
+        shape = RoundedCornerShape(18.dp),
+        color = containerColor,
+        border = BorderStroke(
+            width = if (isNextUp) 1.5.dp else 1.dp,
+            color = borderColor
+        )
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
-                    .background(if (isGranted) colors.segmentedSelectedFill else colors.elevatedSheet)
+                    .background(
+                        when {
+                            isGranted -> colors.segmentedSelectedFill
+                            isNextUp -> colors.segmentedSelectedFill
+                            else -> colors.elevatedSheet
+                        }
+                    )
                     .border(
                         1.dp,
-                        if (isGranted) colors.primaryAccent else colors.cardBorder,
+                        if (isGranted || isNextUp) colors.primaryAccent else colors.cardBorder,
                         CircleShape
                     ),
                 contentAlignment = Alignment.Center
@@ -1032,47 +1061,27 @@ private fun PermissionOnboardingCard(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (isGranted) colors.segmentedSelectedText else colors.textSecondary,
-                    modifier = Modifier.size(20.dp)
+                    tint = if (isGranted || isNextUp) colors.segmentedSelectedText else colors.textSecondary,
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
 
+            // Title gets full column width with maxLines = 2; status pills live cleanly below.
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 10.dp)
+                    .padding(end = 8.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(100.dp),
-                        color = colors.elevatedSheet,
-                        border = BorderStroke(1.dp, colors.cardBorder)
-                    ) {
-                        Text(
-                            text = badgeLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (badgeLabel == "Required") colors.primaryAccentBright else colors.textMuted,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isGranted) colors.textSecondary else colors.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
@@ -1081,51 +1090,79 @@ private fun PermissionOnboardingCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(100.dp),
+                        color = if (isGranted) colors.segmentedSelectedFill else colors.elevatedSheet,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isGranted) colors.primaryAccent else colors.cardBorder
+                        )
+                    ) {
+                        Text(
+                            text = if (isGranted) "Granted" else "Required",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isGranted) colors.segmentedSelectedText else colors.primaryAccentBright,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                    if (isNextUp) {
+                        Surface(
+                            shape = RoundedCornerShape(100.dp),
+                            color = colors.primaryAccent.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, colors.primaryAccent)
+                        ) {
+                            Text(
+                                text = "Up next",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.primaryAccentBright,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             if (isGranted) {
-                Surface(
-                    shape = RoundedCornerShape(100.dp),
-                    color = colors.segmentedSelectedFill,
-                    border = BorderStroke(1.dp, colors.primaryAccent)
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(colors.segmentedSelectedFill)
+                        .border(1.dp, colors.primaryAccent, CircleShape),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = colors.segmentedSelectedText,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Granted",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.segmentedSelectedText,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "Granted",
+                        tint = colors.segmentedSelectedText,
+                        modifier = Modifier.size(19.dp)
+                    )
                 }
             } else {
                 Surface(
                     onClick = onAllowClick,
                     shape = RoundedCornerShape(100.dp),
-                    color = colors.actionCircleFill
+                    color = if (isNextUp) colors.actionCircleFill else colors.elevatedSheet,
+                    border = if (isNextUp) null else BorderStroke(1.dp, colors.cardBorder)
                 ) {
                     Text(
                         text = "Allow",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = colors.actionCircleIcon,
+                        color = if (isNextUp) colors.actionCircleIcon else colors.textPrimary,
                         maxLines = 1,
                         softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                     )
                 }
             }

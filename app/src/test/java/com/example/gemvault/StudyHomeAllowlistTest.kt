@@ -55,7 +55,7 @@ class StudyHomeAllowlistTest {
     @Test
     fun defaultStudyHomePackages_includesVerifiedStudyAndAiApps_andExcludesGemVaultAndShopping() {
         val installed = setOf(
-            "com.example.gemvault",
+            "com.freewill.app",
             "digital.allen.study",
             "in.allen.allenapp",
             "com.allen.digital",
@@ -88,7 +88,7 @@ class StudyHomeAllowlistTest {
         assertTrue("notion.id" in defaults)
         assertTrue("md.obsidian" in defaults)
 
-        assertFalse("com.example.gemvault" in defaults)
+        assertFalse("com.freewill.app" in defaults)
         assertFalse("com.amazon.mShop.android.shopping" in defaults)
         assertFalse("com.flipkart.android" in defaults)
         assertFalse("com.instagram.android" in defaults)
@@ -126,8 +126,8 @@ class StudyHomeAllowlistTest {
             "com.google.android.apps.bard"
         )
 
-        // Start session with blockHomeScreen=true and youtubeStudyMode=true while YouTube was in blockedPackages:
-        // consistency must keep YouTube in allowedStudyPackages and remove it from blockedPackages.
+        // Start session with blockHomeScreen=true and explicit youtubeStudyMode=true request:
+        // YouTube Study Mode is removed for v1.0, so youtubeStudyMode stays false and YouTube is NOT auto-injected.
         val started = coordinator.startSession(
             FocusSessionConfig(
                 mode = FocusMode.TIMER,
@@ -141,8 +141,9 @@ class StudyHomeAllowlistTest {
             )
         )
 
-        assertTrue(ShortsDetectionRules.YOUTUBE_PACKAGE in started.config.allowedStudyPackages)
-        assertFalse(ShortsDetectionRules.YOUTUBE_PACKAGE in started.config.blockedPackages)
+        assertFalse(started.config.ultraFocus.youtubeStudyMode)
+        assertFalse(ShortsDetectionRules.YOUTUBE_PACKAGE in started.config.allowedStudyPackages)
+        assertTrue(ShortsDetectionRules.YOUTUBE_PACKAGE in started.config.blockedPackages)
 
         // CheckpointStore round-trips allowedStudyPackages
         val checkpointStore = FocusCheckpointStore(context)
@@ -211,10 +212,22 @@ class StudyHomeAllowlistTest {
             )
         )
 
-        // YouTube is allowed for Study Mode when youtubeStudyMode=true + blockHomeScreen=true
-        assertFalse(
+        // YouTube is blocked in Study Home unless explicitly in allowedStudyPackages
+        assertTrue(
             FocusEngineCoordinator.isPackageBlockedByActiveFocus(
                 runtime = started,
+                packageName = ShortsDetectionRules.YOUTUBE_PACKAGE,
+                isAlwaysAllowed = false
+            )
+        )
+        val withExplicitYoutube = started.copy(
+            config = started.config.copy(
+                allowedStudyPackages = started.config.allowedStudyPackages + ShortsDetectionRules.YOUTUBE_PACKAGE
+            )
+        )
+        assertFalse(
+            FocusEngineCoordinator.isPackageBlockedByActiveFocus(
+                runtime = withExplicitYoutube,
                 packageName = ShortsDetectionRules.YOUTUBE_PACKAGE,
                 isAlwaysAllowed = false
             )
@@ -246,9 +259,9 @@ class StudyHomeAllowlistTest {
                 )
             )
         )
-        assertTrue(sanitizedStudyHome.ultraFocus.youtubeStudyMode)
-        assertTrue(ShortsDetectionRules.YOUTUBE_PACKAGE in sanitizedStudyHome.allowedStudyPackages)
-        assertFalse(ShortsDetectionRules.YOUTUBE_PACKAGE in sanitizedStudyHome.blockedPackages)
+        assertFalse(sanitizedStudyHome.ultraFocus.youtubeStudyMode)
+        assertFalse(ShortsDetectionRules.YOUTUBE_PACKAGE in sanitizedStudyHome.allowedStudyPackages)
+        assertTrue(ShortsDetectionRules.YOUTUBE_PACKAGE in sanitizedStudyHome.blockedPackages)
 
         // When blockHomeScreen=false, only packages in blockedPackages are blocked
         val nonStudyHomeRuntime = FocusRuntimeState(
@@ -353,7 +366,8 @@ class StudyHomeAllowlistTest {
                     )
                 )
             )
-            assertTrue(ShortsDetectionRules.YOUTUBE_PACKAGE in started.config.allowedStudyPackages)
+            assertFalse(started.config.ultraFocus.youtubeStudyMode)
+            assertFalse(ShortsDetectionRules.YOUTUBE_PACKAGE in started.config.allowedStudyPackages)
 
             blockerCoordinator.ensureUnlockedRulesStarted()
             var tries = 0
@@ -606,7 +620,7 @@ class StudyHomeAllowlistTest {
     fun isSettingsTamperScreen_allowsDeviceAdminActivationAndBlocksDeactivation() {
         val activateTexts = listOf(
             "Activate device admin app?",
-            "GemVault",
+            "Freewill",
             "Uninstall app",
             "Activate this device admin app"
         )
@@ -614,7 +628,7 @@ class StudyHomeAllowlistTest {
         assertFalse(ShortsDetectionRules.isSettingsTamperScreen(activateTexts))
 
         val deactivateTexts = listOf(
-            "GemVault",
+            "Freewill",
             "Deactivate this device admin app"
         )
         assertFalse(ShortsDetectionRules.isDeviceAdminActivationScreen(deactivateTexts))
@@ -622,7 +636,7 @@ class StudyHomeAllowlistTest {
     }
 
     @Test
-    fun focusOwnedYoutubeDetox_preventsYoutubeFullBlockAndFalseStrictMode() = runBlocking {
+    fun focusSessionNaturalStop_disengagesStudyHomeImmediately_andYoutubeStudyModeAlwaysFalse() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences(DetoxTimerManager.PREFS_NAME, Context.MODE_PRIVATE)
         val storage = DetoxTimerManager.SharedPrefsStorage(prefs)
@@ -634,7 +648,74 @@ class StudyHomeAllowlistTest {
                 focusCoordinator.stopSession(completedNaturally = false)
             }
             DetoxTimerManager.cancelTimer(storage, DetoxTimerManager.Platform.YOUTUBE)
-            prefs.edit().putBoolean(DetoxTimerManager.PREF_YT_STRICT_MODE, true).apply()
+            prefs.edit().remove(DetoxTimerManager.PREF_YT_STRICT_MODE).apply()
+
+            blockerCoordinator.ensureUnlockedRulesStarted()
+            delay(100L)
+
+            assertFalse(blockerCoordinator.isYouTubeStudyModeActive())
+
+            // Start a 5-minute Study Home session even if caller passes youtubeStudyMode=true.
+            val started = focusCoordinator.startSession(
+                FocusSessionConfig(
+                    mode = FocusMode.TIMER,
+                    timerDurationMs = 5 * 60_000L,
+                    allowedStudyPackages = setOf("digital.allen.study"),
+                    ultraFocus = UltraFocusConfig(
+                        blockHomeScreen = true,
+                        youtubeStudyMode = true
+                    )
+                )
+            )
+            assertFalse(started.config.ultraFocus.youtubeStudyMode)
+            assertFalse(blockerCoordinator.isYouTubeStudyModeActive())
+            assertTrue(
+                FocusEngineCoordinator.isPackageBlockedByActiveFocus(
+                    runtime = started,
+                    packageName = ShortsDetectionRules.YOUTUBE_PACKAGE,
+                    isAlwaysAllowed = false
+                )
+            )
+            assertTrue(blockerCoordinator.isHideHomeScreenActive())
+
+            // Natural timer completion clears active session, checkpoint, and Study Home immediately.
+            focusCoordinator.stopSession(completedNaturally = true)
+            assertNull(focusCoordinator.runtimeState.value)
+            assertFalse(blockerCoordinator.isYouTubeStudyModeActive())
+            assertFalse(blockerCoordinator.isHideHomeScreenActive())
+            assertFalse(DirectBootLockStore.hasActiveStrictLock(context))
+            assertFalse(FocusEngineCoordinator.isFocusOwnedYoutubeDetox(context))
+            assertFalse(
+                FocusEngineCoordinator.isPackageBlockedByActiveFocus(
+                    runtime = focusCoordinator.runtimeState.value,
+                    packageName = "com.amazon.mShop.android.shopping",
+                    isAlwaysAllowed = false
+                )
+            )
+            assertTrue(FocusCheckpointStore(context).read() is FocusCheckpointRead.Missing)
+        } finally {
+            if (focusCoordinator.runtimeState.value != null) {
+                focusCoordinator.stopSession(completedNaturally = false)
+            }
+            DetoxTimerManager.cancelTimer(storage, DetoxTimerManager.Platform.YOUTUBE)
+            prefs.edit().remove(DetoxTimerManager.PREF_YT_STRICT_MODE).apply()
+        }
+    }
+
+    @Test
+    fun focusOwnedYoutubeDetox_disabledWhenYoutubeStudyModeRemoved_leavesYoutubeStrictDetoxAlone() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences(DetoxTimerManager.PREFS_NAME, Context.MODE_PRIVATE)
+        val storage = DetoxTimerManager.SharedPrefsStorage(prefs)
+        val focusCoordinator = FocusEngineCoordinator.getInstance(context)
+        val blockerCoordinator = BlockerEngineCoordinator.getInstance(context)
+
+        try {
+            if (focusCoordinator.runtimeState.value != null) {
+                focusCoordinator.stopSession(completedNaturally = false)
+            }
+            DetoxTimerManager.cancelTimer(storage, DetoxTimerManager.Platform.YOUTUBE)
+            prefs.edit().remove(DetoxTimerManager.PREF_YT_STRICT_MODE).apply()
 
             focusCoordinator.startSession(
                 FocusSessionConfig(
@@ -648,30 +729,13 @@ class StudyHomeAllowlistTest {
                     )
                 )
             )
-
-            assertTrue(FocusEngineCoordinator.isFocusOwnedYoutubeDetox(context))
-            blockerCoordinator.ensureUnlockedRulesStarted()
-            delay(100L)
-
-            assertFalse(
-                blockerCoordinator.isPackageBlockedByFocusOrLimitOrRules(ShortsDetectionRules.YOUTUBE_PACKAGE)
-            )
-            val elapsed = SystemClock.elapsedRealtime()
-            val bootCount = DetoxTimerManager.getCurrentBootCount(context)
-            val ytState = DetoxTimerManager.reconcileTimer(
-                storage, DetoxTimerManager.Platform.YOUTUBE, elapsed, bootCount, persistCheckpoint = false
-            )
-            val igState = DetoxTimerManager.reconcileTimer(
-                storage, DetoxTimerManager.Platform.INSTAGRAM, elapsed, bootCount, persistCheckpoint = false
-            )
-            assertTrue(ytState.isActive)
-            assertFalse(blockerCoordinator.isStrictModeActive(ytState, igState, storage))
+            assertFalse(FocusEngineCoordinator.isFocusOwnedYoutubeDetox(context))
+            assertFalse(blockerCoordinator.isYouTubeStudyModeActive())
         } finally {
             if (focusCoordinator.runtimeState.value != null) {
                 focusCoordinator.stopSession(completedNaturally = false)
             }
             DetoxTimerManager.cancelTimer(storage, DetoxTimerManager.Platform.YOUTUBE)
-            prefs.edit().remove(DetoxTimerManager.PREF_YT_STRICT_MODE).apply()
         }
     }
 

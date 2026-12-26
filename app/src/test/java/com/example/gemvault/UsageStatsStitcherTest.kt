@@ -176,7 +176,7 @@ class UsageStatsStitcherTest {
         assertEquals(AppBucket.DISTRACTING, defaults["org.lichess.mobileapp"]?.bucket)
         assertEquals(AppBucket.DISTRACTING, defaults["com.chess"]?.bucket)
 
-        assertEquals(AppBucket.PRODUCTIVE, defaults["com.example.gemvault"]?.bucket)
+        assertEquals(AppBucket.PRODUCTIVE, defaults["com.freewill.app"]?.bucket)
         assertEquals(AppBucket.PRODUCTIVE, defaults["com.ichi2.anki"]?.bucket)
         assertEquals(AppBucket.PRODUCTIVE, defaults["notion.id"]?.bucket)
 

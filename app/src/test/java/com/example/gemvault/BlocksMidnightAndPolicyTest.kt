@@ -156,7 +156,7 @@ class BlocksMidnightAndPolicyTest {
     @Test
     fun essentialAndBankingApps_areAlwaysProtectedFromLockouts() {
         val criticalAndBanking = listOf(
-            "com.example.gemvault",
+            "com.freewill.app",
             "com.android.systemui",
             "com.android.dialer",
             "com.google.android.dialer",

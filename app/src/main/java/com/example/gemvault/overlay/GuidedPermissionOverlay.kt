@@ -138,11 +138,11 @@ private fun GuidedStepCard(
 ) {
     val (step1, step2) = when (target) {
         GuidedSettingTarget.ACCESSIBILITY ->
-            "Select \"GemVault\" in Installed apps" to "Turn on the toggle and confirm"
+            "Select \"Freewill\" in Installed apps" to "Turn on the toggle and confirm"
         GuidedSettingTarget.OVERLAY ->
-            "Select \"GemVault\" in the list" to "Enable Display over other apps"
+            "Select \"Freewill\" in the list" to "Enable Display over other apps"
         GuidedSettingTarget.USAGE_ACCESS ->
-            "Select \"GemVault\" in Usage access" to "Turn on Permit usage access"
+            "Select \"Freewill\" in Usage access" to "Turn on Permit usage access"
     }
 
     Surface(

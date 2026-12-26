@@ -117,37 +117,37 @@ class StabilityHardeningTest {
 
     @Test
     fun settingsTamperPredicateAllowsPermissionPagesAndBlocksTamperDialogs() {
-        // Permission screens mentioning GemVault should NOT be blocked
+        // Permission screens mentioning Freewill should NOT be blocked
         assertFalse(
             ShortsDetectionRules.isSettingsTamperScreen(
-                listOf("Battery usage", "GemVault", "Unrestricted", "Optimized")
+                listOf("Battery usage", "Freewill", "Unrestricted", "Optimized")
             )
         )
         assertFalse(
             ShortsDetectionRules.isSettingsTamperScreen(
-                listOf("Usage access", "GemVault", "Permit usage access")
+                listOf("Usage access", "Freewill", "Permit usage access")
             )
         )
 
-        // Tampering dialogs mentioning GemVault MUST be detected
+        // Tampering dialogs mentioning Freewill MUST be detected
         assertTrue(
             ShortsDetectionRules.isSettingsTamperScreen(
-                listOf("App info", "GemVault", "Uninstall", "Force stop")
+                listOf("App info", "Freewill", "Uninstall", "Force stop")
             )
         )
         assertTrue(
             ShortsDetectionRules.isSettingsTamperScreen(
-                listOf("Device admin apps", "GemVault", "Deactivate this device admin app")
+                listOf("Device admin apps", "Freewill", "Deactivate this device admin app")
             )
         )
         assertTrue(
             ShortsDetectionRules.isSettingsTamperScreen(
-                listOf("Accessibility", "GemVault", "Use GemVault", "Stop")
+                listOf("Accessibility", "Freewill", "Use Freewill", "Stop")
             )
         )
         assertTrue(
             ShortsDetectionRules.isSettingsTamperScreen(
-                listOf("Storage & cache", "GemVault", "Clear storage", "Clear cache")
+                listOf("Storage & cache", "Freewill", "Clear storage", "Clear cache")
             )
         )
     }

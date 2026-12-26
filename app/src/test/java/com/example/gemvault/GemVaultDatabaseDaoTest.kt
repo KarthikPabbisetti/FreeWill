@@ -62,10 +62,16 @@ class GemVaultDatabaseDaoTest {
 
         val rules = db.shortFormRuleDao().getAll()
         assertEquals(4, rules.size)
-        assertTrue(rules.any { it.platformKey == ShortFormPlatform.YT_SHORTS && it.isEnabled })
-        assertTrue(rules.any { it.platformKey == ShortFormPlatform.IG_REELS && it.isEnabled })
+        assertTrue(rules.any { it.platformKey == ShortFormPlatform.YT_SHORTS && !it.isEnabled })
+        assertTrue(rules.any { it.platformKey == ShortFormPlatform.IG_REELS && !it.isEnabled })
         assertTrue(rules.any { it.platformKey == ShortFormPlatform.FB_REELS && !it.isEnabled })
         assertTrue(rules.any { it.platformKey == ShortFormPlatform.SNAP_SPOTLIGHT && !it.isEnabled })
+        assertTrue(
+            com.example.gemvault.data.local.entity.ShortFormRuleEntity(
+                platformKey = ShortFormPlatform.YT_SHORTS,
+                lastResetDayKey = "2026-12-26"
+            ).isEnabled.not()
+        )
     }
 
     @Test
@@ -343,5 +349,22 @@ class GemVaultDatabaseDaoTest {
         assertTrue(lockDao.observeAnyActive().first())
         lockDao.deleteById("focus_1")
         assertFalse(lockDao.observeAnyActive().first())
+    }
+
+    @Test
+    fun freshInstall_disablesCloudAutoBackup_andLeavesAllShortFormRulesOff() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val allowBackup = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_ALLOW_BACKUP) != 0
+        assertFalse("Cloud Auto Backup must be disabled (android:allowBackup=\"false\")", allowBackup)
+
+        val defaultRules = GemVaultDatabase.defaultShortFormRules("2026-12-26")
+        assertEquals(ShortFormPlatform.entries.size, defaultRules.size)
+        assertTrue("All short-form rules must default to OFF", defaultRules.none { it.isEnabled })
+
+        val emptySnapshot = com.example.gemvault.blocker.BlockerRulesSnapshot(
+            isInitialized = true,
+            shortFormRules = defaultRules.associateBy { it.platformKey }
+        )
+        assertTrue(emptySnapshot.shortFormRules.values.none { it.isEnabled })
     }
 }

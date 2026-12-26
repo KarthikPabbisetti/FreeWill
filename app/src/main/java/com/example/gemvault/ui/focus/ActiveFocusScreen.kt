@@ -130,14 +130,12 @@ fun ActiveFocusScreen(
     onUpdateLiveStudyHomePackages: (Set<String>) -> Unit = {},
     onToggleBlockSplitScreen: (Boolean) -> Unit = {},
     onToggleBlockFloatingWindow: (Boolean) -> Unit = {},
-    onToggleYtStudyMode: (Boolean) -> Unit = {},
     onToggleUninstallProtectionPref: (Boolean) -> Unit = {},
     onRequestDndPermission: () -> Unit = {},
     onRequestDeviceAdmin: () -> Unit = {},
     onRequestAccessibility: () -> Unit = {},
     onOpenServiceHealth: () -> Unit = {},
-    onLaunchAllowedApp: (String) -> Unit = {},
-    onUnblockYoutubeComplete: () -> Unit = {}
+    onLaunchAllowedApp: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var showTagSheet by rememberSaveable { mutableStateOf(false) }
@@ -185,18 +183,11 @@ fun ActiveFocusScreen(
     )
 
     val studyAppPackages = remember(
-        runtimeState.config.allowedStudyPackages,
-        runtimeState.config.ultraFocus.youtubeStudyMode,
-        runtimeState.config.blockedPackages
+        runtimeState.config.allowedStudyPackages
     ) {
-        val base = runtimeState.config.allowedStudyPackages.toMutableSet()
-        if (runtimeState.config.ultraFocus.youtubeStudyMode &&
-            ShortsDetectionRules.YOUTUBE_PACKAGE !in runtimeState.config.blockedPackages
-        ) {
-            base.add(ShortsDetectionRules.YOUTUBE_PACKAGE)
+        runtimeState.config.allowedStudyPackages.toMutableSet().apply {
+            remove(context.packageName)
         }
-        base.remove(context.packageName)
-        base
     }
 
     if (showStudyHome) {
@@ -719,16 +710,10 @@ fun ActiveFocusScreen(
             installedApps = installedApps,
             studyHomeAllowedPackages = runtimeState.config.allowedStudyPackages,
             onStudyHomeAllowedPackagesChanged = onUpdateLiveStudyHomePackages,
-            onUnblockYoutubeComplete = {
-                if (!isStrict) {
-                    onUnblockYoutubeComplete()
-                }
-            },
             blockSplitScreen = blockSplitScreen,
             blockFloatingWindow = blockFloatingWindow,
             onBlockSplitScreenChange = onToggleBlockSplitScreen,
             onBlockFloatingWindowChange = onToggleBlockFloatingWindow,
-            onToggleYtStudyMode = onToggleYtStudyMode,
             onToggleUninstallProtectionPref = onToggleUninstallProtectionPref,
             onRequestDndPermission = onRequestDndPermission,
             onRequestDeviceAdmin = onRequestDeviceAdmin,
@@ -782,8 +767,6 @@ private fun MinimalistStudyHomeContent(
     onEndBreak: () -> Unit,
     onOpenUltraFocus: () -> Unit
 ) {
-    val isYtStudyMode = runtimeState.config.ultraFocus.youtubeStudyMode
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1083,7 +1066,6 @@ private fun MinimalistStudyHomeContent(
                     ) {
                         LazyColumn(modifier = Modifier.fillMaxWidth()) {
                             itemsIndexed(studyApps, key = { _, item -> item.first }) { index, (pkg, label) ->
-                                val isYtRow = pkg == ShortsDetectionRules.YOUTUBE_PACKAGE && isYtStudyMode
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1096,13 +1078,7 @@ private fun MinimalistStudyHomeContent(
                                         modifier = Modifier
                                             .size(7.dp)
                                             .clip(CircleShape)
-                                            .background(
-                                                if (isYtRow) {
-                                                    GemVaultPalette.LeafGreen.copy(alpha = 0.85f)
-                                                } else {
-                                                    Color(0xFF6E776E)
-                                                }
-                                            )
+                                            .background(Color(0xFF6E776E))
                                     )
                                     Spacer(modifier = Modifier.width(14.dp))
                                     Text(
@@ -1117,24 +1093,6 @@ private fun MinimalistStudyHomeContent(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
-                                    if (isYtRow) {
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(100.dp),
-                                            color = Color(0xFF182A14),
-                                            border = BorderStroke(1.dp, GemVaultPalette.LeafGreen.copy(alpha = 0.45f))
-                                        ) {
-                                            Text(
-                                                text = "Study Mode",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = GemVaultPalette.AuroraGreen,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
-                                        }
-                                    }
                                     Spacer(modifier = Modifier.weight(1f))
                                     Icon(
                                         imageVector = Icons.Rounded.ArrowOutward,

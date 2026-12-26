@@ -50,6 +50,7 @@ import com.example.gemvault.focus.FocusEngineCoordinator
 import com.example.gemvault.focus.FocusRecoveryState
 import com.example.gemvault.focus.FocusSessionConfig
 import com.example.gemvault.health.OemDeepLinkTarget
+import com.example.gemvault.health.OemDetector
 import com.example.gemvault.health.OemGuidedStep
 import com.example.gemvault.health.OemLaunchResult
 import com.example.gemvault.health.OemSettingsIntentResolver
@@ -235,19 +236,29 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
+        val oemAckFlow = combine(
+            prefsRepo.confirmedOemHealthSteps,
+            prefsRepo.lastKillDismissedAtMs,
+            prefsRepo.oemChecklistAcknowledgedAtMs
+        ) { confirmedSteps, lastKillDismissedAtMs, oemChecklistAcknowledgedAtMs ->
+            Triple(confirmedSteps, lastKillDismissedAtMs, oemChecklistAcknowledgedAtMs)
+        }
+
         val serviceHealthFlow = combine(
             ShortsBlockerService.isServiceConnected,
-            prefsRepo.confirmedOemHealthSteps,
+            oemAckFlow,
             focusCoordinator.recoveryState,
             strictLockRecoveryRepository.durabilityRepairPending,
             serviceHealthRefreshTrigger
-        ) { _, confirmedSteps, _, _, _ ->
-            confirmedSteps
-        }.mapLatest { confirmedSteps ->
+        ) { _, ackTriple, _, _, _ ->
+            ackTriple
+        }.mapLatest { (confirmedSteps, lastKillDismissedAtMs, oemChecklistAcknowledgedAtMs) ->
             withContext(Dispatchers.IO) {
                 ServiceHealthDiagnostics.collectSnapshot(
                     context = appContext,
-                    confirmedOemStepIds = confirmedSteps
+                    confirmedOemStepIds = confirmedSteps,
+                    lastKillDismissedAtMs = lastKillDismissedAtMs,
+                    oemChecklistAcknowledgedAtMs = oemChecklistAcknowledgedAtMs
                 )
             }
         }
@@ -668,19 +679,14 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
 
     fun completeOnboarding() {
         viewModelScope.launch(Dispatchers.IO) {
-            if (scheduleDao.count() == 0) {
-                scheduleDao.upsert(defaultMorningStudySchedule())
-            }
             prefsRepo.completeOnboarding()
+            syncOemChecklistAcknowledgement(resetIfIncomplete = false)
             ScheduleAlarmManager.reconcileActiveScheduleStatuses(appContext)
         }
     }
 
     fun skipOnboarding() {
         viewModelScope.launch(Dispatchers.IO) {
-            if (scheduleDao.count() == 0) {
-                scheduleDao.upsert(defaultMorningStudySchedule())
-            }
             prefsRepo.skipOnboarding()
             ScheduleAlarmManager.reconcileActiveScheduleStatuses(appContext)
         }
@@ -1168,12 +1174,43 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
     fun refreshServiceHealth() {
         detoxController.refresh()
         permissionsFlow.value = readPermissionsSnapshot()
+        viewModelScope.launch(Dispatchers.IO) {
+            syncOemChecklistAcknowledgement(resetIfIncomplete = false)
+        }
         serviceHealthRefreshTrigger.value = serviceHealthRefreshTrigger.value + 1L
     }
 
     fun setOemHealthStepConfirmed(stepId: String, confirmed: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             prefsRepo.setOemHealthStepConfirmed(stepId, confirmed)
+            syncOemChecklistAcknowledgement(resetIfIncomplete = true)
+        }
+    }
+
+    fun dismissRecentBackgroundKill() {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.dismissRecentBackgroundKill(System.currentTimeMillis())
+        }
+    }
+
+    private suspend fun syncOemChecklistAcknowledgement(resetIfIncomplete: Boolean) {
+        val confirmedSteps = prefsRepo.confirmedOemHealthSteps.first()
+        val currentAck = prefsRepo.oemChecklistAcknowledgedAtMs.first()
+        val oemProfile = OemDetector.detectCurrentDeviceProfile()
+        val ignoringBattery = runCatching {
+            powerManager.isIgnoringBatteryOptimizations(appContext.packageName)
+        }.getOrDefault(false)
+        val allCriticalSatisfied = ServiceHealthDiagnostics.areAllCriticalOemStepsSatisfied(
+            oemProfile = oemProfile,
+            confirmedOemStepIds = confirmedSteps,
+            isIgnoringBatteryOptimizations = ignoringBattery
+        )
+        if (allCriticalSatisfied) {
+            if (resetIfIncomplete || currentAck == 0L) {
+                prefsRepo.setOemChecklistAcknowledgedAtMs(System.currentTimeMillis())
+            }
+        } else if (resetIfIncomplete && currentAck != 0L) {
+            prefsRepo.setOemChecklistAcknowledgedAtMs(0L)
         }
     }
 
@@ -1291,12 +1328,9 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
             requested: UltraFocusConfig,
             blockedPackages: Set<String>
         ): UltraFocusConfig {
-            val isYoutubeBlocked = ShortsDetectionRules.YOUTUBE_PACKAGE in blockedPackages
-            val keepYtStudy = requested.youtubeStudyMode &&
-                (requested.blockHomeScreen || !isYoutubeBlocked)
             return requested.copy(
                 uninstallProtection = requested.uninstallProtection || requested.strictMode,
-                youtubeStudyMode = keepYtStudy
+                youtubeStudyMode = false
             )
         }
 
@@ -1305,15 +1339,7 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
                 requested = config.ultraFocus,
                 blockedPackages = config.blockedPackages
             )
-            return if (normalizedUltra.blockHomeScreen && normalizedUltra.youtubeStudyMode) {
-                config.copy(
-                    blockedPackages = config.blockedPackages - ShortsDetectionRules.YOUTUBE_PACKAGE,
-                    allowedStudyPackages = config.allowedStudyPackages + ShortsDetectionRules.YOUTUBE_PACKAGE,
-                    ultraFocus = normalizedUltra
-                )
-            } else {
-                config.copy(ultraFocus = normalizedUltra)
-            }
+            return config.copy(ultraFocus = normalizedUltra)
         }
 
         fun isStrictModeActiveForUi(

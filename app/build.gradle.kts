@@ -13,7 +13,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.gemvault"
+        applicationId = "com.freewill.app"
         minSdk = 26
         targetSdk = 37
         versionCode = 1

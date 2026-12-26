@@ -57,14 +57,14 @@ object OemBatteryGuide {
             m.contains("xiaomi") || m.contains("redmi") || m.contains("poco") -> OemBatteryGuideInfo(
                 vendorTitle = "Xiaomi / HyperOS / MIUI Anti-Kill",
                 steps = listOf(
-                    "Enable Autostart inside Security -> Permissions -> Autostart -> GemVault.",
-                    "Set App Info -> Battery saver to \"No restrictions\", then tap the padlock icon in Recents to pin GemVault."
+                    "Enable Autostart inside Security -> Permissions -> Autostart -> Freewill.",
+                    "Set App Info -> Battery saver to \"No restrictions\", then tap the padlock icon in Recents to pin Freewill."
                 )
             )
             m.contains("samsung") -> OemBatteryGuideInfo(
                 vendorTitle = "Samsung One UI Battery Guard",
                 steps = listOf(
-                    "Open Device care -> Battery -> Background usage limits -> Never auto sleeping apps -> add GemVault.",
+                    "Open Device care -> Battery -> Background usage limits -> Never auto sleeping apps -> add Freewill.",
                     "Open App Info -> Battery -> select Unrestricted."
                 )
             )
@@ -73,14 +73,14 @@ object OemBatteryGuide {
                 vendorTitle = "ColorOS / OxygenOS / Funtouch Anti-Kill",
                 steps = listOf(
                     "Open App Info -> Battery usage -> enable \"Allow background activity\" and \"Allow auto-launch\".",
-                    "Open Recents and Lock GemVault so background monitoring is preserved."
+                    "Open Recents and Lock Freewill so background monitoring is preserved."
                 )
             )
             else -> OemBatteryGuideInfo(
                 vendorTitle = "Android Background Survival",
                 steps = listOf(
                     "Open App Battery Usage -> choose Unrestricted background execution.",
-                    "Disable battery hibernation for GemVault if accessibility stops after sleep."
+                    "Disable battery hibernation for Freewill if accessibility stops after sleep."
                 )
             )
         }
@@ -152,7 +152,6 @@ object ServiceHealthWatchdog {
             db.websiteRuleDao().getAll().any { it.ruleType == WebsiteRuleType.BLOCK }
         val hasMonitoredProtection = shortFormActive ||
             limits.isNotEmpty() ||
-            prefs.youtubeStudyModeEnabled ||
             prefs.browserStudyModeEnabled ||
             prefs.adultContentFilterEnabled ||
             webActive
@@ -264,7 +263,7 @@ object ServiceHealthWatchdog {
                 "Service Health Alerts",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Alerts if Android battery optimization paused GemVault protection."
+                description = "Alerts if Android battery optimization paused Freewill protection."
             }
         )
 
@@ -280,8 +279,8 @@ object ServiceHealthWatchdog {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_HEALTH)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("GemVault protection paused by system — Tap to fix")
+            .setSmallIcon(R.mipmap.ic_launcher_monochrome)
+            .setContentTitle("Freewill protection paused by system — Tap to fix")
             .setContentText("Re-enable Accessibility & disable battery restrictions to stay protected.")
             .setAutoCancel(true)
             .setContentIntent(pi)

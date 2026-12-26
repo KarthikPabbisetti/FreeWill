@@ -166,7 +166,6 @@ fun FocusHomeScreen(
     onStartFocusSession: (FocusSessionConfig) -> Unit,
     onToggleYtShorts: (Boolean) -> Unit = {},
     onToggleYtHomeFeed: (Boolean) -> Unit = {},
-    onToggleYtStudyMode: (Boolean) -> Unit = {},
     onToggleAdultFilter: (Boolean) -> Unit = {},
     onToggleBrowserStudyMode: (Boolean) -> Unit = {},
     onToggleUninstallProtection: (Boolean) -> Unit = {},
@@ -303,7 +302,7 @@ fun FocusHomeScreen(
 
     if (showFocusLauncher) {
         val ytShortsEnabled = uiState.shortFormRules
-            .firstOrNull { it.platformKey == ShortFormPlatform.YT_SHORTS }?.isEnabled ?: true
+            .firstOrNull { it.platformKey == ShortFormPlatform.YT_SHORTS }?.isEnabled ?: false
         StartFocusSheet(
             initialBlockedPackages = uiState.userPreferences.focusBlockedPackages,
             studyHomeAllowedPackages = uiState.userPreferences.studyHomeAllowedPackages,
@@ -314,7 +313,6 @@ fun FocusHomeScreen(
             onLauncherStateChange = onFocusLauncherStateChanged,
             ytShortsEnabled = ytShortsEnabled,
             ytHomeFeedEnabled = uiState.userPreferences.youtubeBlockHomeFeed,
-            ytStudyModeEnabled = uiState.userPreferences.youtubeStudyModeEnabled,
             adultFilterEnabled = uiState.userPreferences.adultContentFilterEnabled,
             browserStudyModeEnabled = uiState.userPreferences.browserStudyModeEnabled,
             uninstallProtectionEnabled = uiState.userPreferences.strictBlockUninstall,
@@ -330,7 +328,6 @@ fun FocusHomeScreen(
             onBlockedPackagesChanged = onBlockedPackagesChanged,
             onToggleYtShorts = onToggleYtShorts,
             onToggleYtHomeFeed = onToggleYtHomeFeed,
-            onToggleYtStudyMode = onToggleYtStudyMode,
             onToggleAdultFilter = onToggleAdultFilter,
             onToggleBrowserStudyMode = onToggleBrowserStudyMode,
             onToggleUninstallProtectionPref = onToggleUninstallProtection,
@@ -457,7 +454,7 @@ private fun FocusTopBar(
                         } else {
                             Icons.Rounded.HourglassTop
                         },
-                        contentDescription = "GemVault protection status",
+                        contentDescription = "Freewill protection status",
                         tint = if (isShieldActive) colors.segmentedSelectedText else colors.warningAmber,
                         modifier = Modifier.size(20.dp)
                     )
@@ -1209,7 +1206,7 @@ private fun ProfileAndThemeSheet(
                             color = GemVaultPalette.WarningAmber
                         )
                         Text(
-                            text = "Allow Display Over Other Apps to dock a compact collapsible countdown pill when leaving GemVault.",
+                            text = "Allow Display Over Other Apps to dock a compact collapsible countdown pill when leaving Freewill.",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textSecondary
                         )
@@ -1222,7 +1219,7 @@ private fun ProfileAndThemeSheet(
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             ) {
                 Text(
-                    text = "Revisit Exam Onboarding",
+                    text = "Review Setup & Permissions",
                     style = MaterialTheme.typography.labelLarge,
                     color = colors.primaryAccentBright,
                     maxLines = 1,

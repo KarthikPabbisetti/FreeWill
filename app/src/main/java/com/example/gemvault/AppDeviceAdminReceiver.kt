@@ -18,9 +18,9 @@ class AppDeviceAdminReceiver : DeviceAdminReceiver() {
         val isUninstallProtected = isProtectionActive(appContext)
         if (isUninstallProtected) {
             ShortsBlockerService.triggerAntiTamperFailSafe()
-            return "GemVault Uninstall Protection is active. Deactivating Device Admin is blocked until your active focus session or strict lock ends."
+            return "Freewill Uninstall Protection is active. Deactivating Device Admin is blocked until your active focus session or strict lock ends."
         }
-        return "Deactivating Device Admin allows GemVault to be uninstalled while Strict Mode timers are running."
+        return "Deactivating Device Admin allows Freewill to be uninstalled while Strict Mode timers are running."
     }
 
     override fun onDisabled(context: Context, intent: Intent) {

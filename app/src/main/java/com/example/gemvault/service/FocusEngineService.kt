@@ -229,8 +229,8 @@ class FocusEngineService : LifecycleService() {
 
         if (state == null) {
             return NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
-                .setContentTitle("GemVault Focus")
+                .setSmallIcon(R.mipmap.ic_launcher_monochrome)
+                .setContentTitle("Freewill Focus")
                 .setContentText("Preparing focus session…")
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -250,7 +250,7 @@ class FocusEngineService : LifecycleService() {
         val body = "${state.config.tagName} • $formattedTime"
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.mipmap.ic_launcher_monochrome)
             .setContentTitle(title)
             .setContentText(body)
             .setOngoing(true)
@@ -379,9 +379,9 @@ class FocusEngineService : LifecycleService() {
         private const val CHANNEL_ID = "gemvault_focus_live"
         private const val NOTIFICATION_ID = 4201
 
-        const val ACTION_SYNC = "com.example.gemvault.action.FOCUS_SYNC"
-        const val ACTION_TOGGLE_PAUSE = "com.example.gemvault.action.FOCUS_TOGGLE_PAUSE"
-        const val ACTION_STOP_SESSION = "com.example.gemvault.action.FOCUS_STOP"
+        const val ACTION_SYNC = "com.freewill.app.action.FOCUS_SYNC"
+        const val ACTION_TOGGLE_PAUSE = "com.freewill.app.action.FOCUS_TOGGLE_PAUSE"
+        const val ACTION_STOP_SESSION = "com.freewill.app.action.FOCUS_STOP"
 
         fun startOrSync(context: Context) {
             val intent = Intent(context, FocusEngineService::class.java).apply {

@@ -252,12 +252,12 @@ class PipAndStrictUltraFocusTest {
         assertFalse(blockedYoutubeConfig.ultraFocus.blockHomeScreen)
         assertTrue(blockedYoutubeConfig.ultraFocus.blockNotifications)
 
-        // When YouTube is NOT in blockedPackages, Study Mode can be toggled ON
+        // YouTube Study Mode is removed for v1.0 and always sanitized to false.
         val allowedYoutubeUltra = GemVaultViewModel.sanitizeUltraFocusUpdate(
             requested = UltraFocusConfig(strictMode = false, youtubeStudyMode = true),
             blockedPackages = setOf("com.instagram.android")
         )
-        assertTrue(allowedYoutubeUltra.youtubeStudyMode)
+        assertFalse(allowedYoutubeUltra.youtubeStudyMode)
         assertFalse(allowedYoutubeUltra.uninstallProtection)
 
         // Non-strict session with Uninstall Protection ON must NOT report isStrictModeActiveForUi=true,

@@ -112,12 +112,10 @@ fun SelectAppsToBlockSheet(
     appCategories: Map<String, AppCategoryEntity> = emptyMap(),
     ytShortsEnabled: Boolean = true,
     ytHomeFeedEnabled: Boolean = false,
-    ytStudyModeEnabled: Boolean = false,
     adultFilterEnabled: Boolean = false,
     browserStudyModeEnabled: Boolean = false,
     onToggleYtShorts: ((Boolean) -> Unit)? = null,
     onToggleYtHomeFeed: ((Boolean) -> Unit)? = null,
-    onToggleYtStudyMode: ((Boolean) -> Unit)? = null,
     onToggleAdultFilter: ((Boolean) -> Unit)? = null,
     onToggleBrowserStudyMode: ((Boolean) -> Unit)? = null,
     onSelectionChanged: (Set<String>) -> Unit,
@@ -341,21 +339,16 @@ fun SelectAppsToBlockSheet(
                             youtubeBlocked = ytSelected,
                             blockShorts = ytShortsEnabled,
                             blockHomepage = ytHomeFeedEnabled,
-                            studyMode = ytStudyModeEnabled,
                             onToggleComplete = { checked ->
                                 val next = if (checked) {
                                     selectedPackages + ShortsDetectionRules.YOUTUBE_PACKAGE
                                 } else {
                                     selectedPackages - ShortsDetectionRules.YOUTUBE_PACKAGE
                                 }
-                                if (checked && ytStudyModeEnabled) {
-                                    onToggleYtStudyMode?.invoke(false)
-                                }
                                 onSelectionChanged(next)
                             },
                             onToggleShorts = onToggleYtShorts,
-                            onToggleHomepage = onToggleYtHomeFeed,
-                            onToggleStudyMode = onToggleYtStudyMode
+                            onToggleHomepage = onToggleYtHomeFeed
                         )
                     }
                 }
@@ -490,11 +483,9 @@ private fun GranularYouTubeCard(
     youtubeBlocked: Boolean,
     blockShorts: Boolean,
     blockHomepage: Boolean,
-    studyMode: Boolean,
     onToggleComplete: (Boolean) -> Unit,
     onToggleShorts: ((Boolean) -> Unit)?,
-    onToggleHomepage: ((Boolean) -> Unit)?,
-    onToggleStudyMode: ((Boolean) -> Unit)?
+    onToggleHomepage: ((Boolean) -> Unit)?
 ) {
     val colors = GemVaultTheme.colors
     var expanded by rememberSaveable { mutableStateOf(true) }
@@ -571,18 +562,6 @@ private fun GranularYouTubeCard(
                     checked = blockHomepage,
                     enabled = onToggleHomepage != null,
                     onCheckedChange = { onToggleHomepage?.invoke(it) }
-                )
-                GranularSubOptionRow(
-                    icon = Icons.Rounded.PlayCircle,
-                    label = "Study Mode",
-                    subtitle = if (youtubeBlocked) {
-                        "Unavailable while YouTube is completely blocked"
-                    } else {
-                        "Allows approved educational channels while blocking distracting feeds"
-                    },
-                    checked = if (youtubeBlocked) false else studyMode,
-                    enabled = !youtubeBlocked && onToggleStudyMode != null,
-                    onCheckedChange = { onToggleStudyMode?.invoke(it) }
                 )
             }
         }

@@ -95,7 +95,6 @@ private enum class PendingUltraPermission {
     DEVICE_ADMIN_STRICT,
     DND_NOTIFICATIONS,
     ACCESSIBILITY_HOME,
-    ACCESSIBILITY_YT,
     ACCESSIBILITY_SPLIT_SCREEN,
     ACCESSIBILITY_FLOATING_WINDOW
 }
@@ -111,14 +110,12 @@ fun UltraFocusSheet(
     installedApps: List<InstalledAppItem> = emptyList(),
     studyHomeAllowedPackages: Set<String> = emptySet(),
     onStudyHomeAllowedPackagesChanged: (Set<String>) -> Unit = {},
-    onUnblockYoutubeComplete: () -> Unit = {},
     blockSplitScreen: Boolean = false,
     blockFloatingWindow: Boolean = false,
     scheduleType: ScheduleType? = null,
     onScheduleTypeChange: ((ScheduleType) -> Unit)? = null,
     onBlockSplitScreenChange: (Boolean) -> Unit = {},
     onBlockFloatingWindowChange: (Boolean) -> Unit = {},
-    onToggleYtStudyMode: (Boolean) -> Unit = {},
     onToggleUninstallProtectionPref: (Boolean) -> Unit = {},
     onRequestDndPermission: () -> Unit = {},
     onRequestDeviceAdmin: () -> Unit = {},
@@ -137,30 +134,20 @@ fun UltraFocusSheet(
     var showStrictWarningDialog by remember { mutableStateOf(false) }
     var showSelectStudyAppsSheet by remember { mutableStateOf(false) }
     var pendingPermission by rememberSaveable { mutableStateOf<PendingUltraPermission?>(null) }
-    var pendingAddYoutubeStudyApp by rememberSaveable { mutableStateOf(false) }
     var resumeTrigger by remember { mutableIntStateOf(0) }
 
-    val isYoutubeCompletelyBlocked = ShortsDetectionRules.YOUTUBE_PACKAGE in blockedPackages && !config.blockHomeScreen
-    val effectiveYoutubeStudyMode = if (isYoutubeCompletelyBlocked) false else config.youtubeStudyMode
     val effectiveStrictMode = !isStopwatchMode && config.strictMode
     val effectiveUninstallProtection = config.uninstallProtection || effectiveStrictMode
     val uninstallLockedByStrict = effectiveStrictMode
     val studyHomeLockedByStrict = lockStrictModeOff && effectiveStrictMode && config.blockHomeScreen
     val studyAppsReadOnly = lockStrictModeOff && effectiveStrictMode
-    val ytLockedByStrict = lockStrictModeOff && effectiveStrictMode
     val multiWindowLockedByStrict = lockStrictModeOff && effectiveStrictMode
-    val canEnableYoutubeInStudyApps = !ytLockedByStrict && (!isYoutubeCompletelyBlocked || !lockStrictModeOff)
 
     val latestConfig by rememberUpdatedState(config)
-    val latestStudyHomeAllowedPackages by rememberUpdatedState(studyHomeAllowedPackages)
-    val latestIsYoutubeCompletelyBlocked by rememberUpdatedState(isYoutubeCompletelyBlocked)
     val latestHasDeviceAdmin by rememberUpdatedState(hasDeviceAdmin)
     val latestHasDndPermission by rememberUpdatedState(hasDndPermission)
     val latestHasAccessibility by rememberUpdatedState(hasAccessibility)
     val latestOnConfigChange by rememberUpdatedState(onConfigChange)
-    val latestOnStudyHomeAllowedPackagesChanged by rememberUpdatedState(onStudyHomeAllowedPackagesChanged)
-    val latestOnUnblockYoutubeComplete by rememberUpdatedState(onUnblockYoutubeComplete)
-    val latestOnToggleYtStudyMode by rememberUpdatedState(onToggleYtStudyMode)
     val latestOnToggleUninstallProtectionPref by rememberUpdatedState(onToggleUninstallProtectionPref)
     val latestOnBlockSplitScreenChange by rememberUpdatedState(onBlockSplitScreenChange)
     val latestOnBlockFloatingWindowChange by rememberUpdatedState(onBlockFloatingWindowChange)
@@ -186,22 +173,16 @@ fun UltraFocusSheet(
                 PendingUltraPermission.DEVICE_ADMIN_STRICT -> !latestHasDeviceAdmin
                 PendingUltraPermission.DND_NOTIFICATIONS -> !latestHasDndPermission
                 PendingUltraPermission.ACCESSIBILITY_HOME,
-                PendingUltraPermission.ACCESSIBILITY_YT,
                 PendingUltraPermission.ACCESSIBILITY_SPLIT_SCREEN,
                 PendingUltraPermission.ACCESSIBILITY_FLOATING_WINDOW -> !latestHasAccessibility
             }
             if (stillUngranted && pendingPermission == pending) {
                 pendingPermission = null
-                pendingAddYoutubeStudyApp = false
             }
         }
     }
 
-    val effectiveStudyHomeCount = if (effectiveYoutubeStudyMode) {
-        (studyHomeAllowedPackages + ShortsDetectionRules.YOUTUBE_PACKAGE).size
-    } else {
-        studyHomeAllowedPackages.size
-    }
+    val effectiveStudyHomeCount = studyHomeAllowedPackages.size
 
     // Automatically activate the requested toggle once its system permission returns granted
     LaunchedEffect(hasDeviceAdmin, pendingPermission) {
@@ -235,27 +216,6 @@ fun UltraFocusSheet(
                 pendingPermission = null
                 latestOnConfigChange(latestConfig.copy(blockHomeScreen = true))
             }
-            PendingUltraPermission.ACCESSIBILITY_YT -> {
-                pendingPermission = null
-                val currentCfg = latestConfig
-                val currentStudyPkgs = latestStudyHomeAllowedPackages
-                val shouldAddYtToStudyApps = pendingAddYoutubeStudyApp || currentCfg.blockHomeScreen
-                pendingAddYoutubeStudyApp = false
-                if (!latestIsYoutubeCompletelyBlocked) {
-                    if (currentCfg.blockHomeScreen) {
-                        latestOnUnblockYoutubeComplete()
-                    }
-                    if (shouldAddYtToStudyApps &&
-                        ShortsDetectionRules.YOUTUBE_PACKAGE !in currentStudyPkgs
-                    ) {
-                        latestOnStudyHomeAllowedPackagesChanged(
-                            currentStudyPkgs + ShortsDetectionRules.YOUTUBE_PACKAGE
-                        )
-                    }
-                    latestOnToggleYtStudyMode(true)
-                    latestOnConfigChange(currentCfg.copy(youtubeStudyMode = true))
-                }
-            }
             PendingUltraPermission.ACCESSIBILITY_SPLIT_SCREEN -> {
                 pendingPermission = null
                 latestOnBlockSplitScreenChange(true)
@@ -265,12 +225,6 @@ fun UltraFocusSheet(
                 latestOnBlockFloatingWindowChange(true)
             }
             else -> Unit
-        }
-    }
-    LaunchedEffect(isYoutubeCompletelyBlocked, config.youtubeStudyMode) {
-        if (isYoutubeCompletelyBlocked && config.youtubeStudyMode) {
-            onToggleYtStudyMode(false)
-            onConfigChange(config.copy(youtubeStudyMode = false))
         }
     }
     LaunchedEffect(isStopwatchMode, config.strictMode, config.uninstallProtection) {
@@ -400,87 +354,14 @@ fun UltraFocusSheet(
                 }
             )
 
-            // 2. YouTube Study Mode card with magenta/pink "Students' favorite feature" badge
-            UltraFocusRowCard(
-                icon = Icons.Rounded.SmartDisplay,
-                title = "YouTube Study Mode",
-                subtitle = when {
-                    ytLockedByStrict -> "Locked while Strict mode is active"
-                    isYoutubeCompletelyBlocked -> "Unavailable while YouTube is completely blocked"
-                    else -> null
-                },
-                checked = effectiveYoutubeStudyMode,
-                enabled = !isYoutubeCompletelyBlocked && !ytLockedByStrict,
-                onCheckedChange = { enable ->
-                    if (isYoutubeCompletelyBlocked || ytLockedByStrict) return@UltraFocusRowCard
-                    if (enable && !hasAccessibility) {
-                        pendingAddYoutubeStudyApp = false
-                        pendingPermission = PendingUltraPermission.ACCESSIBILITY_YT
-                        onRequestAccessibility()
-                    } else {
-                        if (enable && config.blockHomeScreen) {
-                            onUnblockYoutubeComplete()
-                            if (ShortsDetectionRules.YOUTUBE_PACKAGE !in studyHomeAllowedPackages) {
-                                onStudyHomeAllowedPackagesChanged(
-                                    studyHomeAllowedPackages + ShortsDetectionRules.YOUTUBE_PACKAGE
-                                )
-                            }
-                        }
-                        onToggleYtStudyMode(enable)
-                        onConfigChange(config.copy(youtubeStudyMode = enable))
-                        if (!enable && ShortsDetectionRules.YOUTUBE_PACKAGE in studyHomeAllowedPackages) {
-                            onStudyHomeAllowedPackagesChanged(
-                                studyHomeAllowedPackages - ShortsDetectionRules.YOUTUBE_PACKAGE
-                            )
-                        }
-                    }
-                },
-                badgeContent = {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
-                        shape = RoundedCornerShape(100.dp),
-                        color = PinkBadgeBg,
-                        border = BorderStroke(1.dp, PinkBadgeHeart.copy(alpha = 0.35f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Favorite,
-                                contentDescription = null,
-                                tint = PinkBadgeHeart,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Students' favorite feature",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = PinkBadgeText,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Blocks Shorts, home recommendations & distracting feeds while allowing approved educational channels.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary
-                    )
-                }
-            )
-
-            // 3. Uninstall Protection card
+            // 2. Uninstall Protection card
             UltraFocusRowCard(
                 icon = Icons.Rounded.DeleteOutline,
                 title = "Uninstall Protection",
                 subtitle = if (uninstallLockedByStrict) {
                     "Locked ON while Strict mode is active"
                 } else {
-                    "Cannot uninstall GemVault app"
+                    "Cannot uninstall Freewill app"
                 },
                 checked = effectiveUninstallProtection,
                 enabled = !uninstallLockedByStrict,
@@ -781,29 +662,8 @@ fun UltraFocusSheet(
         SelectStudyAppsSheet(
             installedApps = installedApps,
             allowedPackages = studyHomeAllowedPackages,
-            youtubeStudyMode = effectiveYoutubeStudyMode,
             readOnly = studyAppsReadOnly,
-            youtubeToggleEnabled = canEnableYoutubeInStudyApps,
             onAllowedPackagesChanged = onStudyHomeAllowedPackagesChanged,
-            onEnableYoutubeStudyMode = {
-                if (!canEnableYoutubeInStudyApps) return@SelectStudyAppsSheet
-                onUnblockYoutubeComplete()
-                if (!hasAccessibility) {
-                    pendingAddYoutubeStudyApp = true
-                    pendingPermission = PendingUltraPermission.ACCESSIBILITY_YT
-                    onRequestAccessibility()
-                } else {
-                    onStudyHomeAllowedPackagesChanged(
-                        studyHomeAllowedPackages + ShortsDetectionRules.YOUTUBE_PACKAGE
-                    )
-                    onToggleYtStudyMode(true)
-                    onConfigChange(config.copy(youtubeStudyMode = true))
-                }
-            },
-            onDisableYoutubeStudyMode = {
-                onToggleYtStudyMode(false)
-                onConfigChange(config.copy(youtubeStudyMode = false))
-            },
             onDismiss = { showSelectStudyAppsSheet = false }
         )
     }
@@ -814,12 +674,8 @@ fun UltraFocusSheet(
 fun SelectStudyAppsSheet(
     installedApps: List<InstalledAppItem>,
     allowedPackages: Set<String>,
-    youtubeStudyMode: Boolean,
     readOnly: Boolean,
-    youtubeToggleEnabled: Boolean = true,
     onAllowedPackagesChanged: (Set<String>) -> Unit,
-    onEnableYoutubeStudyMode: () -> Unit,
-    onDisableYoutubeStudyMode: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -845,31 +701,21 @@ fun SelectStudyAppsSheet(
         candidateApps
             .filter { app ->
                 val pkg = app.packageName
-                val isEssential = AppCategoryClassifier.isStudyEssentialPackage(pkg) ||
-                    pkg == ShortsDetectionRules.YOUTUBE_PACKAGE
-                val displayName = if (pkg == ShortsDetectionRules.YOUTUBE_PACKAGE) {
-                    "YouTube (Study Mode)"
-                } else {
-                    app.label
-                }
+                val isEssential = AppCategoryClassifier.isStudyEssentialPackage(pkg)
                 isEssential && (
                     q.isEmpty() ||
-                        displayName.lowercase(Locale.ROOT).contains(q) ||
+                        app.label.lowercase(Locale.ROOT).contains(q) ||
                         pkg.lowercase(Locale.ROOT).contains(q)
                     )
             }
-            .sortedBy {
-                if (it.packageName == ShortsDetectionRules.YOUTUBE_PACKAGE) "youtube"
-                else it.label.lowercase(Locale.ROOT)
-            }
+            .sortedBy { it.label.lowercase(Locale.ROOT) }
     }
 
     val otherApps = remember(candidateApps, q) {
         candidateApps
             .filter { app ->
                 val pkg = app.packageName
-                val isEssential = AppCategoryClassifier.isStudyEssentialPackage(pkg) ||
-                    pkg == ShortsDetectionRules.YOUTUBE_PACKAGE
+                val isEssential = AppCategoryClassifier.isStudyEssentialPackage(pkg)
                 !isEssential && (
                     q.isEmpty() ||
                         app.label.lowercase(Locale.ROOT).contains(q) ||
@@ -1021,23 +867,10 @@ fun SelectStudyAppsSheet(
                         StudyAppsSectionCard(
                             apps = studyEssentials,
                             allowedPackages = allowedPackages,
-                            youtubeStudyMode = youtubeStudyMode,
                             readOnly = readOnly,
-                            youtubeToggleEnabled = youtubeToggleEnabled,
                             onToggleApp = { pkg, enable ->
-                                if (pkg == ShortsDetectionRules.YOUTUBE_PACKAGE) {
-                                    if (enable) {
-                                        if (youtubeToggleEnabled) {
-                                            onEnableYoutubeStudyMode()
-                                        }
-                                    } else {
-                                        onAllowedPackagesChanged(allowedPackages - pkg)
-                                        onDisableYoutubeStudyMode()
-                                    }
-                                } else {
-                                    val next = if (enable) allowedPackages + pkg else allowedPackages - pkg
-                                    onAllowedPackagesChanged(next)
-                                }
+                                val next = if (enable) allowedPackages + pkg else allowedPackages - pkg
+                                onAllowedPackagesChanged(next)
                             }
                         )
                     }
@@ -1057,7 +890,6 @@ fun SelectStudyAppsSheet(
                         StudyAppsSectionCard(
                             apps = otherApps,
                             allowedPackages = allowedPackages,
-                            youtubeStudyMode = youtubeStudyMode,
                             readOnly = readOnly,
                             onToggleApp = { pkg, enable ->
                                 val next = if (enable) allowedPackages + pkg else allowedPackages - pkg
@@ -1093,9 +925,7 @@ fun SelectStudyAppsSheet(
 private fun StudyAppsSectionCard(
     apps: List<InstalledAppItem>,
     allowedPackages: Set<String>,
-    youtubeStudyMode: Boolean,
     readOnly: Boolean,
-    youtubeToggleEnabled: Boolean = true,
     onToggleApp: (String, Boolean) -> Unit
 ) {
     val colors = GemVaultTheme.colors
@@ -1107,21 +937,10 @@ private fun StudyAppsSectionCard(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             apps.forEachIndexed { index, app ->
-                val isYouTube = app.packageName == ShortsDetectionRules.YOUTUBE_PACKAGE
-                val isChecked = if (isYouTube) {
-                    (app.packageName in allowedPackages) || youtubeStudyMode
-                } else {
-                    app.packageName in allowedPackages
-                }
-                val rowEnabled = !readOnly && (!isYouTube || isChecked || youtubeToggleEnabled)
-                val titleText = if (isYouTube) "YouTube (Study Mode)" else app.label
-                val subtitleText = when {
-                    isYouTube && isChecked ->
-                        "YouTube opens in Study Mode (Shorts & non-approved channels blocked)"
-                    isYouTube && !youtubeToggleEnabled ->
-                        "Unavailable while YouTube is completely blocked"
-                    else -> null
-                }
+                val isChecked = app.packageName in allowedPackages
+                val rowEnabled = !readOnly
+                val titleText = app.label
+                val subtitleText: String? = null
 
                 Row(
                     modifier = Modifier

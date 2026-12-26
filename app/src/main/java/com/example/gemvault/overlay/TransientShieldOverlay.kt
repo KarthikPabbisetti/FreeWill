@@ -109,7 +109,7 @@ object TransientShieldOverlay {
     fun showFullScreenShield(
         context: Context,
         title: String = "Stay focused",
-        subtitle: String = "Short-form bypass blocked by GemVault",
+        subtitle: String = "Short-form bypass blocked by Freewill",
         durationMs: Long = 2_000L,
         shieldKey: String? = null,
         actionLabel: String? = null,
@@ -362,9 +362,9 @@ object TransientShieldOverlay {
                     }
                 )
 
-                // Capsule pill label: "GEMVAULT SHIELD"
+                // Capsule pill label: "FREEWILL SHIELD"
                 val pillView = TextView(hostContext).apply {
-                    text = "GEMVAULT SHIELD"
+                    text = "FREEWILL SHIELD"
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
                     setTextColor(COLOR_PILL_TEXT)
                     typeface = Typeface.DEFAULT_BOLD

@@ -86,7 +86,7 @@ abstract class GemVaultDatabase : RoomDatabase() {
             ShortFormPlatform.entries.map { platform ->
                 ShortFormRuleEntity(
                     platformKey = platform,
-                    isEnabled = platform == ShortFormPlatform.YT_SHORTS || platform == ShortFormPlatform.IG_REELS,
+                    isEnabled = false,
                     blockMode = ShortFormBlockMode.STRICT_BLOCK,
                     dailyLimitMs = 0L,
                     usedTodayMs = 0L,

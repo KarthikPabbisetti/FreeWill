@@ -82,7 +82,7 @@ class ActiveFocusAudioAndUltraTest {
         )
         assertNotNull(afterStrictOn)
         assertTrue(afterStrictOn!!.config.ultraFocus.strictMode)
-        assertTrue(afterStrictOn.config.ultraFocus.youtubeStudyMode)
+        assertFalse(afterStrictOn.config.ultraFocus.youtubeStudyMode)
         assertTrue(afterStrictOn.config.ultraFocus.blockHomeScreen)
         assertFalse(afterStrictOn.isPaused)
         assertFalse(afterStrictOn.canPause)

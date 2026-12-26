@@ -790,12 +790,11 @@ class ShortsBlockerService : AccessibilityService() {
             }
         }
 
-        // 4. Platform Short-Form Blocking & YouTube Study Mode
-        // 4a. YouTube Shorts & Study Mode
+        // 4. Platform Short-Form Blocking
+        // 4a. YouTube Shorts (YouTube Study Mode removed for v1.0)
         if (activePackage in rules.youtubePackages) {
             val ytShortRule = snapshot.shortFormRules[ShortFormPlatform.YT_SHORTS]
-            val studyModeEnabled = coordinator.isYouTubeStudyModeActive()
-            val blockYtShorts = ytState.isActive || (ytShortRule?.isEnabled == true) || studyModeEnabled
+            val blockYtShorts = ytState.isActive || (ytShortRule?.isEnabled == true)
 
             if (blockYtShorts && scanPackageWindowsWithBounds(activePackage) { node, winBounds ->
                     matchesNodeTree(node, 0, winBounds) { viewId, desc, text, selected, bounds, wb ->
@@ -803,14 +802,10 @@ class ShortsBlockerService : AccessibilityService() {
                     }
                 }
             ) {
-                val effectiveMode = if (ytState.isActive || studyModeEnabled) {
+                val effectiveMode = if (ytState.isActive) {
                     ShortFormBlockMode.STRICT_BLOCK
                 } else {
                     ytShortRule?.blockMode ?: ShortFormBlockMode.STRICT_BLOCK
-                }
-                val isStudyModeSoftShortBlock = studyModeEnabled && !isYtDetoxStrict
-                if (isStudyModeSoftShortBlock) {
-                    YouTubeStudyModeEngine.resetWatchSession()
                 }
                 handleShortFormHit(
                     platform = ShortFormPlatform.YT_SHORTS,
@@ -818,112 +813,20 @@ class ShortsBlockerService : AccessibilityService() {
                     mode = effectiveMode,
                     isVerticalScroll = isVerticalScroll,
                     rules = rules,
-                    pauseMediaOnBack = isStudyModeSoftShortBlock
+                    pauseMediaOnBack = false
                 )
                 return
             } else {
                 handleShortFormNonMatch(ShortFormPlatform.YT_SHORTS, currentElapsed)
             }
 
-            if (studyModeEnabled) {
-                val analysis = inspectYouTubeStudyAcrossWindows(activePackage, rules)
-                if (analysis != null) {
-                    when (val decision = YouTubeStudyModeEngine.evaluateScreen(
-                        analysis = analysis,
-                        studyModeEnabled = true,
-                        blockHomeFeed = snapshot.prefs.youtubeBlockHomeFeed,
-                        whitelistedNormalizedKeys = snapshot.ytWhitelistedKeys,
-                        nowElapsedMs = currentElapsed
-                    )) {
-                        is YouTubeStudyDecision.BlockedNonStudyChannel -> {
-                            val surfaceKey = YouTubeStudyModeEngine.surfaceKeyFor(activePackage, decision)
-                            val graceLeftMs = AppBlockerInterceptor.remainingStudySoftBackGraceMs(
-                                surfaceKey = surfaceKey,
-                                nowElapsedMs = currentElapsed
-                            )
-                            if (graceLeftMs > 0L) {
-                                if (showingPart4OverlayPackage == activePackage) {
-                                    showingPart4OverlayPackage = null
-                                }
-                                scheduleSoftBackRecheck(activePackage, graceLeftMs)
-                                return
-                            }
-                            if (lastPausedStudySurfaceKey != surfaceKey) {
-                                lastPausedStudySurfaceKey = surfaceKey
-                                BlockOverlayController.pauseMediaPlayback(applicationContext)
-                            }
-                            showingPart4OverlayPackage = activePackage
-                            AppBlockerInterceptor.showCustomCalmHardBlock(
-                                context = applicationContext,
-                                packageName = activePackage,
-                                appName = "YouTube",
-                                titleOverride = "YouTube is blocked during focus",
-                                subtitleOverride = "\"${decision.channelName}\" is not in Approved Study Channels",
-                                showYouTubeStudyPrompt = true,
-                                softBackExit = !isYtDetoxStrict,
-                                softBackSurfaceKey = surfaceKey,
-                                softBackPauseMedia = true,
-                                stayActionLabel = if (!isYtDetoxStrict) "Go Back" else null
-                            )
-                            return
-                        }
-                        YouTubeStudyDecision.BlockedHomeFeed -> {
-                            val surfaceKey = YouTubeStudyModeEngine.surfaceKeyFor(activePackage, decision)
-                            val graceLeftMs = AppBlockerInterceptor.remainingStudySoftBackGraceMs(
-                                surfaceKey = surfaceKey,
-                                nowElapsedMs = currentElapsed
-                            )
-                            if (graceLeftMs > 0L) {
-                                if (showingPart4OverlayPackage == activePackage) {
-                                    showingPart4OverlayPackage = null
-                                }
-                                scheduleSoftBackRecheck(activePackage, graceLeftMs)
-                                return
-                            }
-                            lastPausedStudySurfaceKey = null
-                            showingPart4OverlayPackage = activePackage
-                            AppBlockerInterceptor.showCustomCalmHardBlock(
-                                context = applicationContext,
-                                packageName = activePackage,
-                                appName = "YouTube",
-                                titleOverride = "YouTube Home feed is blocked",
-                                subtitleOverride = "Use Search or watch an Approved Study Channel",
-                                showYouTubeStudyPrompt = true,
-                                softBackExit = !isYtDetoxStrict,
-                                softBackSurfaceKey = surfaceKey,
-                                softBackPauseMedia = false,
-                                stayActionLabel = if (!isYtDetoxStrict) "Go Back" else null
-                            )
-                            return
-                        }
-                        YouTubeStudyDecision.Allowed -> {
-                            cancelSoftBackRecheck()
-                            lastPausedStudySurfaceKey = null
-                            AppBlockerInterceptor.resetStudySoftBackState()
-                            if (showingPart4OverlayPackage == activePackage) {
-                                showingPart4OverlayPackage = null
-                                AppBlockerInterceptor.dismissOverlay(applicationContext)
-                            }
-                        }
-                    }
-                } else {
-                    cancelSoftBackRecheck()
-                    lastPausedStudySurfaceKey = null
-                    YouTubeStudyModeEngine.resetWatchSession()
-                    if (showingPart4OverlayPackage == activePackage) {
-                        showingPart4OverlayPackage = null
-                        AppBlockerInterceptor.dismissOverlay(applicationContext)
-                    }
-                }
-            } else {
-                cancelSoftBackRecheck()
-                lastPausedStudySurfaceKey = null
-                YouTubeStudyModeEngine.resetWatchSession()
-                AppBlockerInterceptor.resetStudySoftBackState()
-                if (showingPart4OverlayPackage == activePackage) {
-                    showingPart4OverlayPackage = null
-                    AppBlockerInterceptor.dismissOverlay(applicationContext)
-                }
+            cancelSoftBackRecheck()
+            lastPausedStudySurfaceKey = null
+            YouTubeStudyModeEngine.resetWatchSession()
+            AppBlockerInterceptor.resetStudySoftBackState()
+            if (showingPart4OverlayPackage == activePackage) {
+                showingPart4OverlayPackage = null
+                AppBlockerInterceptor.dismissOverlay(applicationContext)
             }
         }
 
@@ -983,7 +886,6 @@ class ShortsBlockerService : AccessibilityService() {
         if (activePackage in rules.browserUrlBarIds.keys) {
             val activeShortFormPlatforms = buildSet {
                 if (ytState.isActive ||
-                    coordinator.isYouTubeStudyModeActive() ||
                     snapshot.shortFormRules[ShortFormPlatform.YT_SHORTS]?.isEnabled == true
                 ) {
                     add(ShortFormPlatform.YT_SHORTS)
@@ -1035,7 +937,7 @@ class ShortsBlockerService : AccessibilityService() {
                             BrowserBlockReason.WEB_SHORT_FORM ->
                                 "Web Shorts blocked" to "${decision.displayDomain} short-form feed is blocked"
                             BrowserBlockReason.ADULT_CONTENT ->
-                                "Adult site blocked" to "Blocked by GemVault Adult Content Filter"
+                                "Adult site blocked" to "Blocked by Freewill Adult Content Filter"
                             BrowserBlockReason.CUSTOM_BLOCKED_SITE ->
                                 "${decision.displayDomain} is blocked" to "Blocked by your Website Blocklist"
                             BrowserBlockReason.NOT_IN_STUDY_WHITELIST ->
@@ -1628,7 +1530,8 @@ class ShortsBlockerService : AccessibilityService() {
             windows = snapshots,
             isStrictModeActive = cachedStrictModeActive || cachedDetoxStrictActive || cachedDirectBootAntiTamperActive || coordinator.isAntiTamperActiveInMemory(),
             isUninstallProtected = cachedUninstallProtectedActive || cachedDirectBootAntiTamperActive || coordinator.isAntiTamperActiveInMemory(),
-            rules = rules
+            rules = rules,
+            ownPackageName = applicationContext.packageName
         )
     }
 
@@ -2072,7 +1975,7 @@ class ShortsBlockerService : AccessibilityService() {
         private const val COALESCE_WINDOW_MS = 200L
         private const val NON_DEEP_LIMIT_RECHECK_MS = 2_500L
         private const val MAX_TREE_DEPTH = 32
-        private const val APP_NAME_LOWER = "gemvault"
+        private const val APP_NAME_LOWER = "freewill"
         private val VOLATILE_TIME_OR_COUNT_REGEX =
             Regex("""^\d+(?:[.,:]\d+)*(?:\s*[kmbKMB])?(?:\s+(?:views?|likes?|comments?|watching))?$""")
 

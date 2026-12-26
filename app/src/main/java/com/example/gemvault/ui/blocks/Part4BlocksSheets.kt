@@ -137,7 +137,7 @@ fun BlocksHelpSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "GemVault Shield & Help",
+                    text = "Freewill Shield & Help",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = colors.textPrimary,
@@ -296,17 +296,11 @@ fun BlocksHelpSheet(
 fun ShortFormConfigSheet(
     platform: ShortFormPlatform,
     rule: ShortFormRuleEntity?,
-    prefs: UserPreferences,
     isStrictModeActiveNow: Boolean = false,
-    whitelistedCount: Int,
     detoxTimerState: TimerState?,
     detoxStrictEnabled: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
     onModeChange: (ShortFormBlockMode) -> Unit,
-    onToggleYoutubeStudyMode: (Boolean) -> Unit,
-    onToggleYoutubeBlockHomeFeed: (Boolean) -> Unit,
-    onOpenApprovedChannels: () -> Unit,
-    onOpenStudyPlayer: () -> Unit,
     onSetDetoxStrictMode: (Platform, Boolean) -> Unit,
     onStartDetoxTimer: (Platform, Long) -> Unit,
     onCancelDetoxTimer: (Platform) -> Unit,
@@ -430,21 +424,6 @@ fun ShortFormConfigSheet(
                         )
                     }
                 }
-            }
-
-            if (platform == ShortFormPlatform.YT_SHORTS) {
-                YouTubeStudyModeSectionCard(
-                    prefs = prefs,
-                    isStrictModeActiveNow = isStrictModeActiveNow,
-                    whitelistedCount = whitelistedCount,
-                    onToggleYoutubeStudyMode = onToggleYoutubeStudyMode,
-                    onToggleBlockHomeFeed = onToggleYoutubeBlockHomeFeed,
-                    onOpenApprovedChannels = onOpenApprovedChannels,
-                    onOpenStudyPlayer = {
-                        onDismiss()
-                        onOpenStudyPlayer()
-                    }
-                )
             }
 
             if (detoxPlatform != null && detoxTimerState != null) {
@@ -1023,169 +1002,6 @@ fun BankingSafetyServiceCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-        }
-    }
-}
-
-@Composable
-fun YouTubeStudyModeSectionCard(
-    prefs: UserPreferences,
-    isStrictModeActiveNow: Boolean = false,
-    whitelistedCount: Int,
-    onToggleYoutubeStudyMode: (Boolean) -> Unit,
-    onToggleBlockHomeFeed: (Boolean) -> Unit,
-    onOpenApprovedChannels: () -> Unit,
-    onOpenStudyPlayer: () -> Unit
-) {
-    val colors = GemVaultTheme.colors
-    GemVaultCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayCircle,
-                    contentDescription = null,
-                    tint = GemVaultPalette.LeafGreen,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "YouTube Study Mode",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Blocks Shorts always & allows only approved study channels",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary
-                    )
-                }
-            }
-            LeafGreenConfigSwitch(
-                checked = prefs.youtubeStudyModeEnabled,
-                enabled = !(prefs.youtubeStudyModeEnabled && isStrictModeActiveNow),
-                onCheckedChange = onToggleYoutubeStudyMode
-            )
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-        HorizontalDivider(color = colors.cardBorder)
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp)
-            ) {
-                Text(
-                    text = "Block Home Feed & Recommendations",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Keeps YouTube Search & whitelisted lectures usable",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary
-                )
-            }
-            LeafGreenConfigSwitch(
-                checked = prefs.youtubeBlockHomeFeed,
-                enabled = !(prefs.youtubeBlockHomeFeed && isStrictModeActiveNow),
-                onCheckedChange = onToggleBlockHomeFeed
-            )
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-        HorizontalDivider(color = colors.cardBorder)
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onOpenApprovedChannels)
-                .padding(vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp)
-            ) {
-                Text(
-                    text = "Approved Study Channels",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Whitelist channels by name or @handle",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = RoundedCornerShape(100.dp),
-                    color = colors.elevatedSheet,
-                    border = BorderStroke(1.dp, colors.cardBorder)
-                ) {
-                    Text(
-                        text = "$whitelistedCount channels",
-                        style = GemVaultNumericStyles.BadgeCount,
-                        color = GemVaultPalette.AuroraGreen,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(4.dp))
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = colors.textSecondary
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Button(
-            onClick = onOpenStudyPlayer,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(100.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = colors.segmentedSelectedFill,
-                contentColor = colors.segmentedSelectedText
-            )
-        ) {
-            Text(
-                text = "Open In-App YouTube Study Player",
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }

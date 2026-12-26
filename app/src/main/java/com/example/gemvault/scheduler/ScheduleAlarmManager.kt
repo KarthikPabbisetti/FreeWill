@@ -217,8 +217,8 @@ internal suspend fun completeScheduleInTransaction(
  */
 object ScheduleAlarmManager {
 
-    const val ACTION_SCHEDULE_START = "com.example.gemvault.action.SCHEDULE_START"
-    const val ACTION_SCHEDULE_END = "com.example.gemvault.action.SCHEDULE_END"
+    const val ACTION_SCHEDULE_START = "com.freewill.app.action.SCHEDULE_START"
+    const val ACTION_SCHEDULE_END = "com.freewill.app.action.SCHEDULE_END"
     const val EXTRA_SCHEDULE_ID = "extra_schedule_id"
 
     private const val FALLBACK_WORK_PREFIX = "gemvault_schedule_fallback_"
@@ -397,7 +397,7 @@ object ScheduleAlarmManager {
         )
 
         val notification = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.mipmap.ic_launcher_monochrome)
             .setContentTitle("${schedule.emoji} ${schedule.title} started")
             .setContentText("Your scheduled focus block is now active.")
             .setSilent(isSilent)

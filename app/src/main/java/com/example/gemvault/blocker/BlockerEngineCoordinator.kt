@@ -319,10 +319,7 @@ class BlockerEngineCoordinator private constructor(
         return getActiveFocusState()?.config?.ultraFocus?.strictMode == true
     }
 
-    fun isYouTubeStudyModeActive(): Boolean {
-        if (snapshot.prefs.youtubeStudyModeEnabled) return true
-        return getActiveFocusState()?.config?.ultraFocus?.youtubeStudyMode == true
-    }
+    fun isYouTubeStudyModeActive(): Boolean = false
 
     fun isHideHomeScreenActive(): Boolean {
         val activeFocus = getActiveFocusState()
@@ -362,8 +359,7 @@ class BlockerEngineCoordinator private constructor(
         if (current.schedules.any { it.isEnabled } || isAnyScheduleActiveNow()) return true
 
         val p = current.prefs
-        if (p.youtubeStudyModeEnabled ||
-            p.browserStudyModeEnabled ||
+        if (p.browserStudyModeEnabled ||
             p.adultContentFilterEnabled ||
             p.strictBlockUninstall ||
             p.strictBlockSplitScreen ||

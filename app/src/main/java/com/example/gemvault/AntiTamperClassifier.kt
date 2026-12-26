@@ -30,9 +30,9 @@ data class AntiTamperDecision(
  * Pure, JVM-testable anti-tamper classifier inspecting interactive window snapshots
  * (package name, class name, viewIds, and collected texts).
  *
- * Strictly scoped to GemVault ("gemvault" or "com.example.gemvault"):
- * - Never matches GemVault's own package (`com.example.gemvault`) or `TYPE_ACCESSIBILITY_OVERLAY`
- *   windows so the shield overlay can never match itself.
+ * Strictly scoped to Freewill ("freewill" or "com.freewill.app"):
+ * - Never matches Freewill's own package (`com.freewill.app` / `ownPackageName`) or
+ *   `TYPE_ACCESSIBILITY_OVERLAY` windows so the shield overlay can never match itself.
  * - Never blocks other apps' App info or uninstall prompts.
  * - Normalizes `&` to `and` so OEM variants like Motorola Hello UI's `"Deactivate & uninstall"`
  *   always match cleanly.
@@ -42,8 +42,8 @@ data class AntiTamperDecision(
  */
 object AntiTamperClassifier {
 
-    const val TARGET_APP_NAME_LOWER = "gemvault"
-    const val TARGET_PACKAGE_LOWER = "com.example.gemvault"
+    const val TARGET_APP_NAME_LOWER = "freewill"
+    const val TARGET_PACKAGE_LOWER = "com.freewill.app"
 
     private val UNINSTALL_WORD_REGEX = Regex("""\buninstall\b""")
     private val STOP_WORD_REGEX = Regex("""\bstop\b""")
@@ -99,10 +99,17 @@ object AntiTamperClassifier {
             .replace(MULTI_SPACE_REGEX, " ")
             .trim()
 
-    fun referencesGemVault(texts: Iterable<String>): Boolean {
+    fun referencesFreewill(
+        texts: Iterable<String>,
+        ownPackageName: String = TARGET_PACKAGE_LOWER
+    ): Boolean {
+        val ownPkgLower = ownPackageName.trim().lowercase(Locale.ROOT)
         for (raw in texts) {
             val lower = normalizeText(raw)
-            if (lower.contains(TARGET_APP_NAME_LOWER) || lower.contains(TARGET_PACKAGE_LOWER)) {
+            if (lower.contains(TARGET_APP_NAME_LOWER) ||
+                lower.contains(TARGET_PACKAGE_LOWER) ||
+                (ownPkgLower.isNotEmpty() && lower.contains(ownPkgLower))
+            ) {
                 return true
             }
         }
@@ -174,7 +181,8 @@ object AntiTamperClassifier {
         windows: List<TamperWindowSnapshot>,
         isStrictModeActive: Boolean,
         isUninstallProtected: Boolean,
-        rules: ExternalDetectionRules = ExternalDetectionRules()
+        rules: ExternalDetectionRules = ExternalDetectionRules(),
+        ownPackageName: String = TARGET_PACKAGE_LOWER
     ): AntiTamperDecision {
         if (!shouldEnforceAntiTamper(isStrictModeActive, isUninstallProtected)) {
             return AntiTamperDecision(shouldBlock = false)
@@ -187,13 +195,16 @@ object AntiTamperClassifier {
         // Prefer dialog/confirmation matches over underlying Settings App Info when both exist
         // so we click Cancel and fire GLOBAL_ACTION_BACK before HOME.
         var bestSettingsMatch: AntiTamperDecision? = null
-        var sawGemVaultTamperWindow = false
+        var sawFreewillTamperWindow = false
 
         for (window in windows) {
-            // Never inspect or match GemVault's own package or accessibility overlay windows.
+            // Never inspect or match Freewill's own package or accessibility overlay windows.
             if (window.isAccessibilityOverlay) continue
             val pkg = window.packageName
-            if (pkg.isBlank() || pkg.equals(TARGET_PACKAGE_LOWER, ignoreCase = true)) continue
+            if (pkg.isBlank() ||
+                pkg.equals(TARGET_PACKAGE_LOWER, ignoreCase = true) ||
+                (ownPackageName.isNotBlank() && pkg.equals(ownPackageName, ignoreCase = true))
+            ) continue
 
             val normalizedTexts = window.texts.map(::normalizeText).filter { it.isNotEmpty() }
             if (normalizedTexts.isEmpty() && !isDeviceAdminClass(window.className)) continue
@@ -203,14 +214,14 @@ object AntiTamperClassifier {
                 continue
             }
 
-            val hasGemVault = referencesGemVault(normalizedTexts)
+            val hasFreewill = referencesFreewill(normalizedTexts, ownPackageName)
             val isPkgInstaller = ShortsDetectionRules.isPackageInstaller(pkg)
             val isSettings = ShortsDetectionRules.isSettingsPackage(pkg, rules)
             val isAdminCls = isDeviceAdminClass(window.className)
             val isDialog = window.isFloatingOrDialog || isDialogOrDeviceAdminClass(window.className)
 
-            // (c) PackageInstaller uninstall confirmation popups referencing GemVault
-            if (isPkgInstaller && hasGemVault) {
+            // (c) PackageInstaller uninstall confirmation popups referencing Freewill
+            if (isPkgInstaller && hasFreewill) {
                 val hasUninstallPhrase = normalizedTexts.any { text ->
                     PACKAGE_INSTALLER_UNINSTALL_PHRASES.any { text.contains(it) } ||
                         text.contains("are you sure")
@@ -226,8 +237,8 @@ object AntiTamperClassifier {
                 }
             }
 
-            // (b) Device Admin deactivation screens / dialogs referencing GemVault
-            if (hasGemVault && (isSettings || isAdminCls || isDialog)) {
+            // (b) Device Admin deactivation screens / dialogs referencing Freewill
+            if (hasFreewill && (isSettings || isAdminCls || isDialog)) {
                 val hasDeactivatePhrase = normalizedTexts.any { text ->
                     DEVICE_ADMIN_DEACTIVATE_PHRASES.any { text.contains(it) }
                 } || (normalizedTexts.any { it.contains("deactivate") } &&
@@ -246,16 +257,16 @@ object AntiTamperClassifier {
             }
 
             // (a) Settings App Info (including initial "Computing..." frame) / App battery usage /
-            // Storage / Accessibility tamper for GemVault
-            if (isSettings && hasGemVault) {
+            // Storage / Accessibility tamper for Freewill
+            if (isSettings && hasFreewill) {
                 val hasTamperControl = normalizedTexts.any { text ->
                     SETTINGS_TAMPER_PHRASES.any { text.contains(it) }
                 }
                 val hasAccessibilityStop =
-                    normalizedTexts.any { it.contains("accessibility") || it.contains("stop gemvault") } &&
+                    normalizedTexts.any { it.contains("accessibility") || it.contains("stop freewill") } &&
                         normalizedTexts.any { STOP_WORD_REGEX.containsMatchIn(it) }
                 if (hasTamperControl || hasAccessibilityStop) {
-                    sawGemVaultTamperWindow = true
+                    sawFreewillTamperWindow = true
                     val candidate = AntiTamperDecision(
                         shouldBlock = true,
                         matchKind = TamperMatchKind.SETTINGS_APP_INFO,
@@ -273,13 +284,16 @@ object AntiTamperClassifier {
         }
 
         // Second pass: floating confirmation AlertDialog / PackageInstaller popup layered over
-        // an already-matched GemVault Settings tamper window (Motorola Hello UI often omits the
+        // an already-matched Freewill Settings tamper window (Motorola Hello UI often omits the
         // app name inside the "Are you sure?" / "Deactivate & uninstall" popup window itself).
-        if (sawGemVaultTamperWindow) {
+        if (sawFreewillTamperWindow) {
             for (window in windows) {
                 if (window.isAccessibilityOverlay) continue
                 val pkg = window.packageName
-                if (pkg.isBlank() || pkg.equals(TARGET_PACKAGE_LOWER, ignoreCase = true)) continue
+                if (pkg.isBlank() ||
+                    pkg.equals(TARGET_PACKAGE_LOWER, ignoreCase = true) ||
+                    (ownPackageName.isNotBlank() && pkg.equals(ownPackageName, ignoreCase = true))
+                ) continue
                 val isPkgInstaller = ShortsDetectionRules.isPackageInstaller(pkg)
                 val isSettings = ShortsDetectionRules.isSettingsPackage(pkg, rules)
                 val isSystemDialog = pkg == "android"

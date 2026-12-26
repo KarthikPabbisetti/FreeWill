@@ -8,12 +8,12 @@ import org.junit.Test
 class AntiTamperClassifierTest {
 
     @Test
-    fun blocksGemVaultAppInfoAndBatteryUsageWithUninstallOrForceStop() {
+    fun blocksFreewillAppInfoAndBatteryUsageWithUninstallOrForceStop() {
         val appInfo = listOf(
             TamperWindowSnapshot(
                 packageName = "com.android.settings",
                 className = "com.android.settings.applications.InstalledAppDetails",
-                texts = listOf("App info", "GemVault", "Uninstall", "Force stop", "Storage & cache")
+                texts = listOf("App info", "Freewill", "Uninstall", "Force stop", "Storage & cache")
             )
         )
         val appInfoDecision = AntiTamperClassifier.classify(
@@ -28,7 +28,7 @@ class AntiTamperClassifierTest {
             TamperWindowSnapshot(
                 packageName = "com.android.settings",
                 className = "com.android.settings.SubSettings",
-                texts = listOf("App battery usage", "GemVault", "Uninstall", "Unrestricted", "Optimized")
+                texts = listOf("App battery usage", "Freewill", "Uninstall", "Unrestricted", "Optimized")
             )
         )
         val batteryDecision = AntiTamperClassifier.classify(
@@ -42,7 +42,7 @@ class AntiTamperClassifierTest {
         val manageSpace = listOf(
             TamperWindowSnapshot(
                 packageName = "com.android.settings",
-                texts = listOf("com.example.gemvault", "Manage space", "Disable")
+                texts = listOf("com.freewill.app", "Manage space", "Disable")
             )
         )
         val manageDecision = AntiTamperClassifier.classify(
@@ -54,12 +54,12 @@ class AntiTamperClassifierTest {
     }
 
     @Test
-    fun blocksDeviceAdminDeactivationAndUninstallDialogsForGemVault() {
+    fun blocksDeviceAdminDeactivationAndUninstallDialogsForFreewill() {
         val deactivateAndUninstall = listOf(
             TamperWindowSnapshot(
                 packageName = "com.android.settings",
                 className = "android.app.AlertDialog",
-                texts = listOf("GemVault", "Deactivate and uninstall", "Cancel", "OK"),
+                texts = listOf("Freewill", "Deactivate and uninstall", "Cancel", "OK"),
                 isFloatingOrDialog = true
             )
         )
@@ -77,7 +77,7 @@ class AntiTamperClassifierTest {
             TamperWindowSnapshot(
                 packageName = "com.android.settings",
                 className = "com.android.settings.applications.specialaccess.deviceadmin.DeviceAdminAdd",
-                texts = listOf("Device admin app", "GemVault", "Deactivate this device admin app", "Cancel")
+                texts = listOf("Device admin app", "Freewill", "Deactivate this device admin app", "Cancel")
             )
         )
         val d2 = AntiTamperClassifier.classify(
@@ -94,7 +94,7 @@ class AntiTamperClassifierTest {
             TamperWindowSnapshot(
                 packageName = "com.android.settings",
                 className = "com.android.settings.DeviceAdminSettingsActivity",
-                texts = listOf("Manage device admin apps", "GemVault", "Remove device admin")
+                texts = listOf("Manage device admin apps", "Freewill", "Remove device admin")
             )
         )
         val d3 = AntiTamperClassifier.classify(
@@ -107,12 +107,12 @@ class AntiTamperClassifierTest {
     }
 
     @Test
-    fun blocksPackageInstallerUninstallDialogsForGemVault() {
+    fun blocksPackageInstallerUninstallDialogsForFreewill() {
         val googleInstaller = listOf(
             TamperWindowSnapshot(
                 packageName = "com.google.android.packageinstaller",
                 className = "android.app.AlertDialog",
-                texts = listOf("Do you want to uninstall GemVault?", "Cancel", "OK"),
+                texts = listOf("Do you want to uninstall Freewill?", "Cancel", "OK"),
                 isFloatingOrDialog = true
             )
         )
@@ -130,7 +130,7 @@ class AntiTamperClassifierTest {
             TamperWindowSnapshot(
                 packageName = "com.android.settings",
                 className = "com.android.settings.applications.InstalledAppDetails",
-                texts = listOf("App info", "GemVault", "Uninstall", "Force stop")
+                texts = listOf("App info", "Freewill", "Uninstall", "Force stop")
             ),
             TamperWindowSnapshot(
                 packageName = "com.google.android.packageinstaller",
@@ -151,15 +151,15 @@ class AntiTamperClassifierTest {
     }
 
     @Test
-    fun allowsDeviceAdminActivationPromptForGemVault() {
+    fun allowsDeviceAdminActivationPromptForFreewill() {
         val activatePrompt = listOf(
             TamperWindowSnapshot(
                 packageName = "com.android.settings",
                 className = "com.android.settings.applications.specialaccess.deviceadmin.DeviceAdminAdd",
                 texts = listOf(
                     "Activate device admin app?",
-                    "GemVault",
-                    "GemVault needs Device Admin to prevent uninstallation during strict detox.",
+                    "Freewill",
+                    "Freewill needs Device Admin to prevent uninstallation during strict detox.",
                     "Activate this device admin app",
                     "Cancel"
                 )
@@ -208,11 +208,11 @@ class AntiTamperClassifierTest {
     }
 
     @Test
-    fun allowsGemVaultAppInfoWhenStrictModeAndUninstallProtectionAreOff() {
+    fun allowsFreewillAppInfoWhenStrictModeAndUninstallProtectionAreOff() {
         val appInfo = listOf(
             TamperWindowSnapshot(
                 packageName = "com.android.settings",
-                texts = listOf("App info", "GemVault", "Uninstall", "Force stop")
+                texts = listOf("App info", "Freewill", "Uninstall", "Force stop")
             )
         )
         val decision = AntiTamperClassifier.classify(
@@ -240,7 +240,7 @@ class AntiTamperClassifierTest {
                 className = "com.android.settings.applications.specialaccess.deviceadmin.DeviceAdminAdd",
                 texts = listOf(
                     "Device admin app",
-                    "GemVault",
+                    "Freewill",
                     "This admin app is active",
                     "Deactivate & uninstall",
                     "Cancel"
@@ -262,7 +262,7 @@ class AntiTamperClassifierTest {
             TamperWindowSnapshot(
                 packageName = "com.android.settings",
                 className = "com.android.settings.applications.InstalledAppDetails",
-                texts = listOf("App info", "GemVault", "Computing...")
+                texts = listOf("App info", "Freewill", "Computing...")
             ),
             TamperWindowSnapshot(
                 packageName = "com.android.settings",
@@ -283,12 +283,12 @@ class AntiTamperClassifierTest {
     }
 
     @Test
-    fun blocksGemVaultAppInfoFirstFrameWhileComputing() {
+    fun blocksFreewillAppInfoFirstFrameWhileComputing() {
         val computingWithUninstall = listOf(
             TamperWindowSnapshot(
                 packageName = "com.android.settings",
                 className = "com.android.settings.applications.InstalledAppDetails",
-                texts = listOf("App info", "GemVault", "Computing...", "Uninstall", "Force stop")
+                texts = listOf("App info", "Freewill", "Computing...", "Uninstall", "Force stop")
             )
         )
         val d1 = AntiTamperClassifier.classify(
@@ -303,7 +303,7 @@ class AntiTamperClassifierTest {
             TamperWindowSnapshot(
                 packageName = "com.android.settings",
                 className = "com.android.settings.applications.InstalledAppDetails",
-                texts = listOf("App info", "GemVault", "Computing...")
+                texts = listOf("App info", "Freewill", "Computing...")
             )
         )
         val d2 = AntiTamperClassifier.classify(
@@ -321,7 +321,7 @@ class AntiTamperClassifierTest {
             TamperWindowSnapshot(
                 packageName = "com.google.android.packageinstaller",
                 className = "android.app.AlertDialog",
-                texts = listOf("GemVault", "Do you want to uninstall this app?", "Cancel", "OK"),
+                texts = listOf("Freewill", "Do you want to uninstall this app?", "Cancel", "OK"),
                 isFloatingOrDialog = true
             )
         )
@@ -337,12 +337,12 @@ class AntiTamperClassifierTest {
     }
 
     @Test
-    fun neverMatchesGemVaultOwnPackageOrAccessibilityOverlayShield() {
+    fun neverMatchesFreewillOwnPackageOrAccessibilityOverlayShield() {
         val ownOverlay = listOf(
             TamperWindowSnapshot(
-                packageName = "com.example.gemvault",
+                packageName = "com.freewill.app",
                 className = "android.widget.FrameLayout",
-                texts = listOf("GEMVAULT SHIELD", "Uninstall protection active", "Returning you safely to focus"),
+                texts = listOf("FREEWILL SHIELD", "Uninstall protection active", "Returning you safely to focus"),
                 isFloatingOrDialog = true
             )
         )
@@ -357,7 +357,7 @@ class AntiTamperClassifierTest {
         val mislabeledOverlay = listOf(
             TamperWindowSnapshot(
                 packageName = "com.android.settings",
-                texts = listOf("GemVault", "Uninstall protection active"),
+                texts = listOf("Freewill", "Uninstall protection active"),
                 isAccessibilityOverlay = true
             )
         )
@@ -404,8 +404,8 @@ class AntiTamperClassifierTest {
                 texts = listOf(
                     "Device admin app",
                     "Activate device admin app?",
-                    "GemVault",
-                    "GemVault needs Device Admin to prevent uninstallation during strict detox.",
+                    "Freewill",
+                    "Freewill needs Device Admin to prevent uninstallation during strict detox.",
                     "Activate this device admin app",
                     "Cancel"
                 )
