@@ -1,10 +1,12 @@
 package com.example.gemvault
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
+import android.net.Uri
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import com.example.gemvault.health.OemDeepLinkTarget
@@ -15,6 +17,7 @@ import com.example.gemvault.health.OemSettingsIntentResolver
 import com.example.gemvault.health.OemStepPriority
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -152,5 +155,170 @@ class OemReliabilityTest {
         // Manual target returns ManualInstructionOnly without calling startActivity.
         val manualResult = OemSettingsIntentResolver.launchTarget(throwingContext, OemDeepLinkTarget.MANUAL_RECENTS_LOCK)
         assertTrue(manualResult is OemLaunchResult.ManualInstructionOnly)
+    }
+
+    @Test
+    fun batteryOptimizationIntentChain_respectsPermissionAndDeviceAdmin_andUsesNullDataForList() {
+        val pkg = "com.freewill.app"
+        val expectedFallbackActions = listOf(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS,
+            Settings.ACTION_SETTINGS
+        )
+
+        // Missing permission -> omits ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS.
+        val withoutPermission = OemSettingsIntentResolver.buildCandidateIntents(
+            target = OemDeepLinkTarget.ANDROID_IGNORE_BATTERY_OPTIMIZATIONS,
+            packageName = pkg,
+            hasRequestIgnoreBatteryPermission = false,
+            isIgnoringBatteryOptimizations = false,
+            isDeviceAdminActive = false
+        )
+        assertEquals(expectedFallbackActions, withoutPermission.map { it.intent.action })
+        assertEquals(Uri.parse("package:$pkg"), withoutPermission[0].intent.data)
+        assertNull(withoutPermission[1].intent.data)
+        assertTrue(withoutPermission.all { it.isFallback })
+
+        // Permission present + Device Admin active -> still omits dialog intent.
+        val withAdmin = OemSettingsIntentResolver.buildCandidateIntents(
+            target = OemDeepLinkTarget.ANDROID_IGNORE_BATTERY_OPTIMIZATIONS,
+            packageName = pkg,
+            hasRequestIgnoreBatteryPermission = true,
+            isIgnoringBatteryOptimizations = false,
+            isDeviceAdminActive = true
+        )
+        assertEquals(expectedFallbackActions, withAdmin.map { it.intent.action })
+        assertNull(withAdmin[1].intent.data)
+
+        // Permission present + already ignoring battery -> still omits dialog intent.
+        val alreadyIgnoring = OemSettingsIntentResolver.buildCandidateIntents(
+            target = OemDeepLinkTarget.ANDROID_IGNORE_BATTERY_OPTIMIZATIONS,
+            packageName = pkg,
+            hasRequestIgnoreBatteryPermission = true,
+            isIgnoringBatteryOptimizations = true,
+            isDeviceAdminActive = false
+        )
+        assertEquals(expectedFallbackActions, alreadyIgnoring.map { it.intent.action })
+
+        // Permission present + !ignoring + !admin -> tries dialog first, then ordered safe fallbacks.
+        val eligibleForDialog = OemSettingsIntentResolver.buildCandidateIntents(
+            target = OemDeepLinkTarget.ANDROID_IGNORE_BATTERY_OPTIMIZATIONS,
+            packageName = pkg,
+            hasRequestIgnoreBatteryPermission = true,
+            isIgnoringBatteryOptimizations = false,
+            isDeviceAdminActive = false
+        )
+        assertEquals(
+            listOf(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) + expectedFallbackActions,
+            eligibleForDialog.map { it.intent.action }
+        )
+        assertEquals(Uri.parse("package:$pkg"), eligibleForDialog[0].intent.data)
+        assertFalse(eligibleForDialog[0].isFallback)
+        assertNull(eligibleForDialog[2].intent.data)
+
+        // Xiaomi battery saver respects the same permission/admin guard and keeps null data on list screen.
+        val xiaomiWithAdmin = OemSettingsIntentResolver.buildCandidateIntents(
+            target = OemDeepLinkTarget.XIAOMI_BATTERY_SAVER,
+            packageName = pkg,
+            hasRequestIgnoreBatteryPermission = true,
+            isIgnoringBatteryOptimizations = false,
+            isDeviceAdminActive = true
+        )
+        assertFalse(xiaomiWithAdmin.any { it.intent.action == Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS })
+        val xiaomiListIntent = xiaomiWithAdmin.first {
+            it.intent.action == Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
+        }.intent
+        assertNull(xiaomiListIntent.data)
+        assertEquals(Settings.ACTION_SETTINGS, xiaomiWithAdmin.last().intent.action)
+    }
+
+    @Test
+    fun launchTarget_batteryOptimization_cascadesAppInfoToBatteryListWithNullDataToSettings() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        assertFalse(
+            "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS must not be added to AndroidManifest.xml",
+            OemSettingsIntentResolver.isRequestIgnoreBatteryPermissionDeclared(baseContext)
+        )
+
+        val shadowPm = Shadows.shadowOf(baseContext.packageManager)
+        val candidates = OemSettingsIntentResolver.buildCandidateIntents(
+            target = OemDeepLinkTarget.ANDROID_IGNORE_BATTERY_OPTIMIZATIONS,
+            packageName = baseContext.packageName,
+            hasRequestIgnoreBatteryPermission = false
+        )
+        candidates.forEachIndexed { idx, candidate ->
+            shadowPm.addResolveInfoForIntent(
+                candidate.intent,
+                ResolveInfo().apply {
+                    activityInfo = ActivityInfo().apply {
+                        packageName = "com.android.settings"
+                        name = "com.android.settings.FakeSettingsActivity$idx"
+                    }
+                }
+            )
+        }
+
+        // First call opens App Info directly without trying ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS.
+        val firstRunIntents = mutableListOf<Intent>()
+        val okContext = object : ContextWrapper(baseContext) {
+            override fun startActivity(intent: Intent) {
+                firstRunIntents.add(intent)
+            }
+        }
+        val firstRes = OemSettingsIntentResolver.launchTarget(
+            okContext,
+            OemDeepLinkTarget.ANDROID_IGNORE_BATTERY_OPTIMIZATIONS
+        )
+        assertTrue(firstRes is OemLaunchResult.LaunchedFallback)
+        assertEquals(listOf(Settings.ACTION_APPLICATION_DETAILS_SETTINGS), firstRunIntents.map { it.action })
+
+        // If App Info throws ActivityNotFoundException -> falls back to battery list with null data.
+        val secondRunIntents = mutableListOf<Intent>()
+        val appInfoMissingContext = object : ContextWrapper(baseContext) {
+            override fun startActivity(intent: Intent) {
+                secondRunIntents.add(intent)
+                if (intent.action == Settings.ACTION_APPLICATION_DETAILS_SETTINGS) {
+                    throw ActivityNotFoundException("No App Info screen")
+                }
+            }
+        }
+        val secondRes = OemSettingsIntentResolver.launchTarget(
+            appInfoMissingContext,
+            OemDeepLinkTarget.ANDROID_IGNORE_BATTERY_OPTIMIZATIONS
+        )
+        assertTrue(secondRes is OemLaunchResult.LaunchedFallback)
+        assertEquals(
+            listOf(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
+            ),
+            secondRunIntents.map { it.action }
+        )
+        assertNull(secondRunIntents.last().data)
+
+        // If both App Info and battery list fail -> falls back to ACTION_SETTINGS.
+        val thirdRunIntents = mutableListOf<Intent>()
+        val onlySettingsContext = object : ContextWrapper(baseContext) {
+            override fun startActivity(intent: Intent) {
+                thirdRunIntents.add(intent)
+                when (intent.action) {
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS -> throw ActivityNotFoundException("Missing")
+                    Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS -> throw SecurityException("Blocked")
+                }
+            }
+        }
+        val thirdRes = OemSettingsIntentResolver.launchTarget(
+            onlySettingsContext,
+            OemDeepLinkTarget.ANDROID_IGNORE_BATTERY_OPTIMIZATIONS
+        )
+        assertTrue(thirdRes is OemLaunchResult.LaunchedFallback)
+        assertEquals(
+            listOf(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS,
+                Settings.ACTION_SETTINGS
+            ),
+            thirdRunIntents.map { it.action }
+        )
     }
 }

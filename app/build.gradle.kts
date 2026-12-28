@@ -24,10 +24,12 @@ android {
 
     buildTypes {
         release {
-            optimization {
-                enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
-            }
+            // Disabled for v1.0: AGP 9.4.1 / R8 9.4.24 optimization.packageScope over
+            // androidx.**/kotlin.**/kotlinx.** repackaged kotlin.text.StringsKt__StringNumberConversionsJVMKt
+            // to the default package (ba3) while leaving package-private StringsKt__IndentKt (kotlin.text.j)
+            // in kotlin.text, causing an IllegalAccessError during WorkManagerInitializer -> Room startup.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 

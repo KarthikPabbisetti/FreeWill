@@ -132,6 +132,11 @@ internal enum class OnboardingPermissionId(
         subtitle = "Live Focus timer",
         icon = Icons.Rounded.NotificationsActive
     ),
+    UNRESTRICTED_BATTERY(
+        title = "Unrestricted Battery",
+        subtitle = "Prevents background kills",
+        icon = Icons.Rounded.BatteryChargingFull
+    ),
     DEVICE_ADMIN(
         title = "Device Admin",
         subtitle = "Uninstall protection & Strict Mode",
@@ -142,17 +147,24 @@ internal enum class OnboardingPermissionId(
         subtitle = "Exact Focus schedules",
         icon = Icons.Rounded.Alarm
     ),
-    UNRESTRICTED_BATTERY(
-        title = "Unrestricted Battery",
-        subtitle = "Prevents background kills",
-        icon = Icons.Rounded.BatteryChargingFull
-    ),
     DND_ACCESS(
         title = "Do Not Disturb Access",
         subtitle = "Auto-silences distractions during Focus",
         icon = Icons.Rounded.DoNotDisturbOn
     )
 }
+
+internal const val BATTERY_DEVICE_ADMIN_HINT =
+    "On Android 12+, Device Admin often sets Unrestricted automatically. Check App info → App battery usage → tap 'Allow background usage' text → Unrestricted."
+
+internal fun shouldShowBatteryConfirmationFallback(
+    hasUnrestrictedBattery: Boolean,
+    batteryOptimizationAcknowledged: Boolean,
+    hasDeviceAdmin: Boolean,
+    hasAttemptedBatterySettings: Boolean
+): Boolean = !hasUnrestrictedBattery &&
+    !batteryOptimizationAcknowledged &&
+    (hasDeviceAdmin || hasAttemptedBatterySettings)
 
 internal data class OnboardingPermissionsState(
     val hasAccessibility: Boolean = false,
@@ -163,6 +175,7 @@ internal data class OnboardingPermissionsState(
     val hasExactAlarms: Boolean = false,
     val hasUnrestrictedBattery: Boolean = false,
     val hasDndAccess: Boolean = false,
+    val batteryOptimizationAcknowledged: Boolean = false,
     val requiredOemSteps: List<OemGuidedStep> = emptyList(),
     val confirmedOemStepIds: Set<String> = emptySet()
 ) {
@@ -173,7 +186,8 @@ internal data class OnboardingPermissionsState(
         OnboardingPermissionId.NOTIFICATIONS -> hasNotifications
         OnboardingPermissionId.DEVICE_ADMIN -> hasDeviceAdmin
         OnboardingPermissionId.EXACT_ALARMS -> hasExactAlarms
-        OnboardingPermissionId.UNRESTRICTED_BATTERY -> hasUnrestrictedBattery
+        OnboardingPermissionId.UNRESTRICTED_BATTERY ->
+            hasUnrestrictedBattery || batteryOptimizationAcknowledged
         OnboardingPermissionId.DND_ACCESS -> hasDndAccess
     }
 
@@ -322,7 +336,8 @@ fun OnboardingScreen(
     onCompleteOnboarding: () -> Unit,
     oemProfile: OemReliabilityProfile = OemDetector.detectCurrentDeviceProfile(),
     confirmedOemStepIds: Set<String> = emptySet(),
-    onToggleOemStepConfirmed: (stepId: String, confirmed: Boolean) -> Unit = { _, _ -> }
+    onToggleOemStepConfirmed: (stepId: String, confirmed: Boolean) -> Unit = { _, _ -> },
+    onAcknowledgeBatteryOptimization: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -330,8 +345,15 @@ fun OnboardingScreen(
     val oemSteps = remember(oemProfile) { onboardingOemStepsForProfile(oemProfile) }
 
     var rawPermState by remember { mutableStateOf(readOnboardingPermissions(context)) }
-    val permState = remember(rawPermState, oemSteps, confirmedOemStepIds) {
+    var hasAttemptedBatterySettings by remember { mutableStateOf(false) }
+    val permState = remember(
+        rawPermState,
+        prefs.batteryOptimizationAcknowledged,
+        oemSteps,
+        confirmedOemStepIds
+    ) {
         rawPermState.copy(
+            batteryOptimizationAcknowledged = prefs.batteryOptimizationAcknowledged,
             requiredOemSteps = oemSteps,
             confirmedOemStepIds = confirmedOemStepIds
         )
@@ -386,6 +408,7 @@ fun OnboardingScreen(
                 }
             }
             OnboardingPermissionId.UNRESTRICTED_BATTERY -> {
+                hasAttemptedBatterySettings = true
                 val res = OemSettingsIntentResolver.launchTarget(
                     context,
                     OemDeepLinkTarget.ANDROID_IGNORE_BATTERY_OPTIMIZATIONS
@@ -475,7 +498,9 @@ fun OnboardingScreen(
             } else {
                 ActivatePermissionsStep(
                     permState = permState,
+                    hasAttemptedBatterySettings = hasAttemptedBatterySettings,
                     onAllowPermission = launchPermission,
+                    onAcknowledgeBatteryOptimization = onAcknowledgeBatteryOptimization,
                     oemProfile = oemProfile,
                     oemSteps = oemSteps,
                     confirmedOemStepIds = confirmedOemStepIds,
@@ -647,7 +672,9 @@ private fun WelcomeFeatureRow(
 @Composable
 private fun ActivatePermissionsStep(
     permState: OnboardingPermissionsState,
+    hasAttemptedBatterySettings: Boolean,
     onAllowPermission: (OnboardingPermissionId) -> Unit,
+    onAcknowledgeBatteryOptimization: () -> Unit,
     oemProfile: OemReliabilityProfile,
     oemSteps: List<OemGuidedStep>,
     confirmedOemStepIds: Set<String>,
@@ -760,12 +787,26 @@ private fun ActivatePermissionsStep(
         OnboardingPermissionId.entries.forEach { id ->
             val isGranted = permState.isGranted(id)
             val isNextUp = id == nextMissing
+            val showBatteryFallback = id == OnboardingPermissionId.UNRESTRICTED_BATTERY &&
+                shouldShowBatteryConfirmationFallback(
+                    hasUnrestrictedBattery = permState.hasUnrestrictedBattery,
+                    batteryOptimizationAcknowledged = permState.batteryOptimizationAcknowledged,
+                    hasDeviceAdmin = permState.hasDeviceAdmin,
+                    hasAttemptedBatterySettings = hasAttemptedBatterySettings
+                )
+            val isBatteryConfirmedOnly = id == OnboardingPermissionId.UNRESTRICTED_BATTERY &&
+                !permState.hasUnrestrictedBattery &&
+                permState.batteryOptimizationAcknowledged
             PermissionOnboardingCard(
                 icon = id.icon,
                 title = id.title,
                 subtitle = id.subtitle,
                 isGranted = isGranted,
                 isNextUp = isNextUp,
+                grantedLabel = if (isBatteryConfirmedOnly) "Confirmed" else "Granted",
+                inlineHint = if (showBatteryFallback) BATTERY_DEVICE_ADMIN_HINT else null,
+                secondaryActionLabel = if (showBatteryFallback) "Confirm Already Unrestricted" else null,
+                onSecondaryActionClick = if (showBatteryFallback) onAcknowledgeBatteryOptimization else null,
                 onAllowClick = { onAllowPermission(id) }
             )
         }
@@ -1002,6 +1043,10 @@ private fun PermissionOnboardingCard(
     subtitle: String,
     isGranted: Boolean,
     isNextUp: Boolean,
+    grantedLabel: String = "Granted",
+    inlineHint: String? = null,
+    secondaryActionLabel: String? = null,
+    onSecondaryActionClick: (() -> Unit)? = null,
     onAllowClick: () -> Unit
 ) {
     val colors = GemVaultTheme.colors
@@ -1034,134 +1079,164 @@ private fun PermissionOnboardingCard(
             color = borderColor
         )
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 12.dp, vertical = 12.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when {
-                            isGranted -> colors.segmentedSelectedFill
-                            isNextUp -> colors.segmentedSelectedFill
-                            else -> colors.elevatedSheet
-                        }
-                    )
-                    .border(
-                        1.dp,
-                        if (isGranted || isNextUp) colors.primaryAccent else colors.cardBorder,
-                        CircleShape
-                    ),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (isGranted || isNextUp) colors.segmentedSelectedText else colors.textSecondary,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(10.dp))
-
-            // Title gets full column width with maxLines = 2; status pills live cleanly below.
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 8.dp)
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isGranted) colors.textSecondary else colors.textPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(100.dp),
-                        color = if (isGranted) colors.segmentedSelectedFill else colors.elevatedSheet,
-                        border = BorderStroke(
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                isGranted -> colors.segmentedSelectedFill
+                                isNextUp -> colors.segmentedSelectedFill
+                                else -> colors.elevatedSheet
+                            }
+                        )
+                        .border(
                             1.dp,
-                            if (isGranted) colors.primaryAccent else colors.cardBorder
-                        )
+                            if (isGranted || isNextUp) colors.primaryAccent else colors.cardBorder,
+                            CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (isGranted || isNextUp) colors.segmentedSelectedText else colors.textSecondary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(10.dp))
+
+                // Title gets full column width with maxLines = 2; status pills live cleanly below.
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isGranted) colors.textSecondary else colors.textPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (isGranted) "Granted" else "Required",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isGranted) colors.segmentedSelectedText else colors.primaryAccentBright,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                    if (isNextUp) {
                         Surface(
                             shape = RoundedCornerShape(100.dp),
-                            color = colors.primaryAccent.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, colors.primaryAccent)
+                            color = if (isGranted) colors.segmentedSelectedFill else colors.elevatedSheet,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isGranted) colors.primaryAccent else colors.cardBorder
+                            )
                         ) {
                             Text(
-                                text = "Up next",
+                                text = if (isGranted) grantedLabel else "Required",
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.primaryAccentBright,
+                                color = if (isGranted) colors.segmentedSelectedText else colors.primaryAccentBright,
                                 maxLines = 1,
                                 softWrap = false,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
+                        if (isNextUp) {
+                            Surface(
+                                shape = RoundedCornerShape(100.dp),
+                                color = colors.primaryAccent.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, colors.primaryAccent)
+                            ) {
+                                Text(
+                                    text = "Up next",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.primaryAccentBright,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (isGranted) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(colors.segmentedSelectedFill)
+                            .border(1.dp, colors.primaryAccent, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = grantedLabel,
+                            tint = colors.segmentedSelectedText,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                } else {
+                    Surface(
+                        onClick = onAllowClick,
+                        shape = RoundedCornerShape(100.dp),
+                        color = if (isNextUp) colors.actionCircleFill else colors.elevatedSheet,
+                        border = if (isNextUp) null else BorderStroke(1.dp, colors.cardBorder)
+                    ) {
+                        Text(
+                            text = "Allow",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isNextUp) colors.actionCircleIcon else colors.textPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
                     }
                 }
             }
 
-            if (isGranted) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(colors.segmentedSelectedFill)
-                        .border(1.dp, colors.primaryAccent, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "Granted",
-                        tint = colors.segmentedSelectedText,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-            } else {
+            if (inlineHint != null && secondaryActionLabel != null && onSecondaryActionClick != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = inlineHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary
+                )
+                Spacer(modifier = Modifier.height(8.dp))
                 Surface(
-                    onClick = onAllowClick,
+                    onClick = onSecondaryActionClick,
                     shape = RoundedCornerShape(100.dp),
-                    color = if (isNextUp) colors.actionCircleFill else colors.elevatedSheet,
-                    border = if (isNextUp) null else BorderStroke(1.dp, colors.cardBorder)
+                    color = colors.elevatedSheet,
+                    border = BorderStroke(1.dp, colors.primaryAccent.copy(alpha = 0.7f))
                 ) {
                     Text(
-                        text = "Allow",
+                        text = secondaryActionLabel,
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isNextUp) colors.actionCircleIcon else colors.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.primaryAccentBright,
                         maxLines = 1,
-                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                     )
                 }

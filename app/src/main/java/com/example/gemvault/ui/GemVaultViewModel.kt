@@ -1187,6 +1187,12 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setBatteryOptimizationAcknowledged(acknowledged: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.setBatteryOptimizationAcknowledged(acknowledged)
+        }
+    }
+
     fun dismissRecentBackgroundKill() {
         viewModelScope.launch(Dispatchers.IO) {
             prefsRepo.dismissRecentBackgroundKill(System.currentTimeMillis())

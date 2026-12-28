@@ -1,13 +1,18 @@
 package com.example.gemvault.health
 
+import android.Manifest
 import android.app.Activity
+import android.app.admin.DevicePolicyManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
+import com.example.gemvault.AppDeviceAdminReceiver
 
 data class IntentCandidate(
     val label: String,
@@ -29,13 +34,38 @@ sealed interface OemLaunchResult {
  */
 object OemSettingsIntentResolver {
 
+    fun isRequestIgnoreBatteryPermissionDeclared(context: Context): Boolean = runCatching {
+        val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong())
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.GET_PERMISSIONS
+            )
+        }
+        packageInfo.requestedPermissions?.contains(
+            Manifest.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+        ) == true
+    }.getOrDefault(false)
+
     fun buildCandidateIntents(
         target: OemDeepLinkTarget,
         packageName: String,
         appLabel: String = "Freewill",
-        sdkInt: Int = Build.VERSION.SDK_INT
+        sdkInt: Int = Build.VERSION.SDK_INT,
+        hasRequestIgnoreBatteryPermission: Boolean = false,
+        isIgnoringBatteryOptimizations: Boolean = false,
+        isDeviceAdminActive: Boolean = false
     ): List<IntentCandidate> {
         val packageUri = Uri.parse("package:$packageName")
+        val canRequestIgnoreBattery =
+            hasRequestIgnoreBatteryPermission &&
+                !isIgnoringBatteryOptimizations &&
+                !isDeviceAdminActive
 
         fun appDetailsFallback() = IntentCandidate(
             label = "App Info Settings",
@@ -45,7 +75,16 @@ object OemSettingsIntentResolver {
 
         fun ignoreBatteryFallback() = IntentCandidate(
             label = "Battery Optimization Settings",
-            intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                // Attaching a package: URI to this settings list action breaks it on multiple OEMs.
+                data = null
+            },
+            isFallback = true
+        )
+
+        fun deviceSettingsFallback() = IntentCandidate(
+            label = "Device Settings",
+            intent = Intent(Settings.ACTION_SETTINGS),
             isFallback = true
         )
 
@@ -76,24 +115,31 @@ object OemSettingsIntentResolver {
                 appDetailsFallback()
             )
 
-            OemDeepLinkTarget.XIAOMI_BATTERY_SAVER -> listOf(
-                IntentCandidate(
-                    label = "Xiaomi Battery Saver",
-                    intent = componentIntent(
-                        "com.miui.powerkeeper",
-                        "com.miui.powerkeeper.ui.HiddenAppsConfigActivity"
-                    ) {
-                        putExtra("package_name", packageName)
-                        putExtra("package_label", appLabel)
-                    }
-                ),
-                IntentCandidate(
-                    label = "Request Ignore Battery Optimizations",
-                    intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri)
-                ),
-                ignoreBatteryFallback(),
-                appDetailsFallback()
-            )
+            OemDeepLinkTarget.XIAOMI_BATTERY_SAVER -> buildList {
+                add(
+                    IntentCandidate(
+                        label = "Xiaomi Battery Saver",
+                        intent = componentIntent(
+                            "com.miui.powerkeeper",
+                            "com.miui.powerkeeper.ui.HiddenAppsConfigActivity"
+                        ) {
+                            putExtra("package_name", packageName)
+                            putExtra("package_label", appLabel)
+                        }
+                    )
+                )
+                if (canRequestIgnoreBattery) {
+                    add(
+                        IntentCandidate(
+                            label = "Request Ignore Battery Optimizations",
+                            intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri)
+                        )
+                    )
+                }
+                add(appDetailsFallback())
+                add(ignoreBatteryFallback())
+                add(deviceSettingsFallback())
+            }
 
             OemDeepLinkTarget.XIAOMI_BACKGROUND_POPUP -> listOf(
                 IntentCandidate(
@@ -243,14 +289,19 @@ object OemSettingsIntentResolver {
                 appDetailsFallback()
             )
 
-            OemDeepLinkTarget.ANDROID_IGNORE_BATTERY_OPTIMIZATIONS -> listOf(
-                IntentCandidate(
-                    label = "Request Ignore Battery Optimizations",
-                    intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri)
-                ),
-                ignoreBatteryFallback(),
-                appDetailsFallback()
-            )
+            OemDeepLinkTarget.ANDROID_IGNORE_BATTERY_OPTIMIZATIONS -> buildList {
+                if (canRequestIgnoreBattery) {
+                    add(
+                        IntentCandidate(
+                            label = "Request Ignore Battery Optimizations",
+                            intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri)
+                        )
+                    )
+                }
+                add(appDetailsFallback())
+                add(ignoreBatteryFallback())
+                add(deviceSettingsFallback())
+            }
 
             OemDeepLinkTarget.ANDROID_EXACT_ALARM_SETTINGS -> buildList {
                 if (sdkInt >= Build.VERSION_CODES.S) {
@@ -285,17 +336,34 @@ object OemSettingsIntentResolver {
     fun launchTarget(
         context: Context,
         target: OemDeepLinkTarget,
-        appLabel: String = "Freewill"
+        appLabel: String = "Freewill",
+        isIgnoringBatteryOptimizations: Boolean? = null,
+        isDeviceAdminActive: Boolean? = null
     ): OemLaunchResult {
         if (target == OemDeepLinkTarget.MANUAL_RECENTS_LOCK) {
             return OemLaunchResult.ManualInstructionOnly(
                 "Lock Freewill manually in the Recent Apps switcher."
             )
         }
+        val appContext = context.applicationContext ?: context
+        val hasRequestIgnoreBatteryPermission = isRequestIgnoreBatteryPermissionDeclared(appContext)
+        val ignoringBattery = isIgnoringBatteryOptimizations ?: runCatching {
+            val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
+        }.getOrDefault(false)
+        val deviceAdminActive = isDeviceAdminActive ?: runCatching {
+            val dpm = appContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+            val admin = ComponentName(appContext, AppDeviceAdminReceiver::class.java)
+            dpm?.isAdminActive(admin) == true
+        }.getOrDefault(false)
+
         val candidates = buildCandidateIntents(
             target = target,
             packageName = context.packageName,
-            appLabel = appLabel
+            appLabel = appLabel,
+            hasRequestIgnoreBatteryPermission = hasRequestIgnoreBatteryPermission,
+            isIgnoringBatteryOptimizations = ignoringBattery,
+            isDeviceAdminActive = deviceAdminActive
         )
         val pm = context.packageManager
         for (candidate in candidates) {
@@ -304,7 +372,8 @@ object OemSettingsIntentResolver {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
             }
-            if (launchIntent.resolveActivity(pm) == null) continue
+            val canResolve = runCatching { launchIntent.resolveActivity(pm) != null }.getOrDefault(false)
+            if (!canResolve) continue
             try {
                 context.startActivity(launchIntent)
                 return if (candidate.isFallback) {

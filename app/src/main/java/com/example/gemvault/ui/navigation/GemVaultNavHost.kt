@@ -134,7 +134,8 @@ fun GemVaultRootShell(
             onCompleteOnboarding = viewModel::completeOnboarding,
             oemProfile = uiState.serviceHealth?.oemProfile ?: OemDetector.detectCurrentDeviceProfile(),
             confirmedOemStepIds = uiState.serviceHealth?.confirmedOemStepIds ?: emptySet(),
-            onToggleOemStepConfirmed = viewModel::setOemHealthStepConfirmed
+            onToggleOemStepConfirmed = viewModel::setOemHealthStepConfirmed,
+            onAcknowledgeBatteryOptimization = { viewModel.setBatteryOptimizationAcknowledged(true) }
         )
         return
     }

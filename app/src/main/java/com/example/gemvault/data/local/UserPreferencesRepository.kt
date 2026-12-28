@@ -38,6 +38,7 @@ enum class ThemeAppearanceMode(val key: String) {
 data class UserPreferences(
     val onboardingStep: Int = 0,
     val onboardingCompleted: Boolean = false,
+    val batteryOptimizationAcknowledged: Boolean = false,
     val selectedExam: String = DEFAULT_EXAM,
     val targetYear: Int = DEFAULT_TARGET_YEAR,
     val dailyFocusGoalMinutes: Int = DEFAULT_DAILY_FOCUS_GOAL_MINUTES,
@@ -87,6 +88,7 @@ class UserPreferencesRepository(
             UserPreferences(
                 onboardingStep = prefs[Keys.ONBOARDING_STEP] ?: 0,
                 onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+                batteryOptimizationAcknowledged = prefs[Keys.BATTERY_OPTIMIZATION_ACKNOWLEDGED] ?: false,
                 selectedExam = prefs[Keys.SELECTED_EXAM] ?: UserPreferences.DEFAULT_EXAM,
                 targetYear = prefs[Keys.TARGET_YEAR] ?: UserPreferences.DEFAULT_TARGET_YEAR,
                 dailyFocusGoalMinutes = (prefs[Keys.DAILY_FOCUS_GOAL_MINUTES]
@@ -132,6 +134,12 @@ class UserPreferencesRepository(
     suspend fun skipOnboarding() {
         dataStore.edit { prefs ->
             prefs[Keys.ONBOARDING_COMPLETED] = true
+        }
+    }
+
+    suspend fun setBatteryOptimizationAcknowledged(acknowledged: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.BATTERY_OPTIMIZATION_ACKNOWLEDGED] = acknowledged
         }
     }
 
@@ -390,6 +398,7 @@ class UserPreferencesRepository(
     private object Keys {
         val ONBOARDING_STEP = intPreferencesKey("onboarding_step")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val BATTERY_OPTIMIZATION_ACKNOWLEDGED = booleanPreferencesKey("battery_optimization_acknowledged")
         val SELECTED_EXAM = stringPreferencesKey("selected_exam")
         val TARGET_YEAR = intPreferencesKey("target_year")
         val DAILY_FOCUS_GOAL_MINUTES = intPreferencesKey("daily_focus_goal_minutes")

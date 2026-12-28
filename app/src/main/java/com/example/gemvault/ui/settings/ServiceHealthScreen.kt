@@ -617,10 +617,13 @@ fun ServiceHealthScreen(
                         BackgroundRestrictionState.BACKGROUND_RESTRICTED -> "Background Restricted"
                     }
                     val managedByDeviceAdmin = snapshot?.isBatteryUnrestrictedByDeviceAdmin == true
-                    val batterySubtitle = if (managedByDeviceAdmin) {
-                        "Status: Unrestricted (Managed & locked by Device Admin)"
-                    } else {
-                        "Status: $batteryLabel — prevents Doze/OS kills during Focus sessions"
+                    val batterySubtitle = when {
+                        managedByDeviceAdmin ->
+                            "Status: Unrestricted (Managed & locked by Device Admin)"
+                        snapshot?.isDeviceAdminActive == true && !ignoringBattery ->
+                            "Status: $batteryLabel — On Android 12+, Device Admin often sets Unrestricted automatically. Check App info → App battery usage → tap 'Allow background usage' text → Unrestricted."
+                        else ->
+                            "Status: $batteryLabel — prevents Doze/OS kills during Focus sessions"
                     }
                     PermissionStatusCard(
                         title = "Battery & Background",
@@ -638,7 +641,14 @@ fun ServiceHealthScreen(
                                 context,
                                 OemDeepLinkTarget.ANDROID_IGNORE_BATTERY_OPTIMIZATIONS
                             )
-                            if (res is OemLaunchResult.Failed) {
+                            if (res is OemLaunchResult.LaunchedFallback &&
+                                snapshot?.isDeviceAdminActive == true &&
+                                !ignoringBattery
+                            ) {
+                                showFeedback(
+                                    "On Android 12+, Device Admin often sets Unrestricted automatically. App info → App battery usage → tap 'Allow background usage' text → Unrestricted."
+                                )
+                            } else if (res is OemLaunchResult.Failed) {
                                 onRequestBatteryOptimizationSettings()
                             }
                         }

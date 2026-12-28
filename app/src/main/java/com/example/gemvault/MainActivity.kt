@@ -318,8 +318,18 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onRequestBatteryOptimizationSettings = {
-                        runCatching {
-                            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                        val fallbackIntents = listOf(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:$packageName")
+                            ),
+                            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                                data = null
+                            },
+                            Intent(Settings.ACTION_SETTINGS)
+                        )
+                        for (intent in fallbackIntents) {
+                            if (runCatching { startActivity(intent) }.isSuccess) break
                         }
                     },
                     onOpenAppInfoSettings = {

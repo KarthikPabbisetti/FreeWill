@@ -13,6 +13,7 @@ import com.example.gemvault.ui.onboarding.OnboardingPermissionsState
 import com.example.gemvault.ui.onboarding.onboardingOemStepTitle
 import com.example.gemvault.ui.onboarding.onboardingOemStepsForProfile
 import com.example.gemvault.ui.onboarding.onboardingPrimaryCtaLabel
+import com.example.gemvault.ui.onboarding.shouldShowBatteryConfirmationFallback
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -54,12 +55,16 @@ class OnboardingPermissionsGateTest {
                 OnboardingPermissionId.USAGE_ACCESS,
                 OnboardingPermissionId.OVERLAY,
                 OnboardingPermissionId.NOTIFICATIONS,
+                OnboardingPermissionId.UNRESTRICTED_BATTERY,
                 OnboardingPermissionId.DEVICE_ADMIN,
                 OnboardingPermissionId.EXACT_ALARMS,
-                OnboardingPermissionId.UNRESTRICTED_BATTERY,
                 OnboardingPermissionId.DND_ACCESS
             ),
             OnboardingPermissionId.entries
+        )
+        assertTrue(
+            OnboardingPermissionId.entries.indexOf(OnboardingPermissionId.UNRESTRICTED_BATTERY) <
+                OnboardingPermissionId.entries.indexOf(OnboardingPermissionId.DEVICE_ADMIN)
         )
         assertEquals(8, OnboardingPermissionsState().totalCount)
     }
@@ -237,6 +242,85 @@ class OnboardingPermissionsGateTest {
                     isIgnoringBatteryOptimizations = true
                 )
             )
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun unrestrictedBattery_withDeviceAdminActive_doesNotDeadlockAfterAcknowledgement() = runBlocking {
+        // Before tapping Allow and before Device Admin is active, fallback confirm is hidden.
+        assertFalse(
+            shouldShowBatteryConfirmationFallback(
+                hasUnrestrictedBattery = false,
+                batteryOptimizationAcknowledged = false,
+                hasDeviceAdmin = false,
+                hasAttemptedBatterySettings = false
+            )
+        )
+        // Once Device Admin is active (Moto G35 5G / Android #233912826 case), hint + confirm appear immediately.
+        assertTrue(
+            shouldShowBatteryConfirmationFallback(
+                hasUnrestrictedBattery = false,
+                batteryOptimizationAcknowledged = false,
+                hasDeviceAdmin = true,
+                hasAttemptedBatterySettings = false
+            )
+        )
+        // After visiting App Info without Device Admin, hint + confirm also appear if OS still returns false.
+        assertTrue(
+            shouldShowBatteryConfirmationFallback(
+                hasUnrestrictedBattery = false,
+                batteryOptimizationAcknowledged = false,
+                hasDeviceAdmin = false,
+                hasAttemptedBatterySettings = true
+            )
+        )
+
+        val unacked = allGranted().copy(
+            hasUnrestrictedBattery = false,
+            hasDeviceAdmin = true,
+            batteryOptimizationAcknowledged = false
+        )
+        assertFalse(unacked.canFinish)
+        assertEquals(OnboardingPermissionId.UNRESTRICTED_BATTERY, unacked.nextMissing)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = File.createTempFile("onboarding_battery_ack", ".preferences_pb", context.cacheDir)
+        try {
+            val repo = UserPreferencesRepository(PreferenceDataStoreFactory.create(produceFile = { file }))
+            assertFalse(repo.userPreferences.first().batteryOptimizationAcknowledged)
+
+            repo.setBatteryOptimizationAcknowledged(true)
+            val ackedFlag = repo.userPreferences.first().batteryOptimizationAcknowledged
+            assertTrue(ackedFlag)
+
+            val ackedWithAdmin = unacked.copy(batteryOptimizationAcknowledged = ackedFlag)
+            assertTrue(ackedWithAdmin.isGranted(OnboardingPermissionId.UNRESTRICTED_BATTERY))
+            assertTrue(ackedWithAdmin.canFinish)
+            assertNull(ackedWithAdmin.nextMissing)
+            assertEquals("Finish & Enter Freewill", onboardingPrimaryCtaLabel(step = 1, permState = ackedWithAdmin))
+            assertFalse(
+                shouldShowBatteryConfirmationFallback(
+                    hasUnrestrictedBattery = false,
+                    batteryOptimizationAcknowledged = ackedFlag,
+                    hasDeviceAdmin = true,
+                    hasAttemptedBatterySettings = true
+                )
+            )
+
+            // Also avoids deadlock on the battery step if an OEM hides/locks the toggle without Device Admin:
+            // battery is satisfied and flow advances to Device Admin rather than allowing finish without it.
+            val ackedWithoutAdmin = allGranted().copy(
+                hasUnrestrictedBattery = false,
+                hasDeviceAdmin = false,
+                batteryOptimizationAcknowledged = ackedFlag
+            )
+            assertTrue(ackedWithoutAdmin.isGranted(OnboardingPermissionId.UNRESTRICTED_BATTERY))
+            assertEquals(7, ackedWithoutAdmin.grantedCount)
+            assertEquals(OnboardingPermissionId.DEVICE_ADMIN, ackedWithoutAdmin.nextMissing)
+            assertFalse(ackedWithoutAdmin.canFinish)
+            assertEquals("Allow Device Admin (7/8)", onboardingPrimaryCtaLabel(step = 1, permState = ackedWithoutAdmin))
         } finally {
             file.delete()
         }
