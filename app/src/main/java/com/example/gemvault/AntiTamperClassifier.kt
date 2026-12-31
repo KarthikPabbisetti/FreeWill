@@ -43,11 +43,29 @@ data class AntiTamperDecision(
 object AntiTamperClassifier {
 
     const val TARGET_APP_NAME_LOWER = "freewill"
+    const val TARGET_LEGACY_APP_NAME_LOWER = "gemvault"
     const val TARGET_PACKAGE_LOWER = "com.freewill.app"
 
     private val UNINSTALL_WORD_REGEX = Regex("""\buninstall\b""")
     private val STOP_WORD_REGEX = Regex("""\bstop\b""")
+    private val ACTIVATE_WORD_REGEX = Regex("""\b(?:activate|activar|activer|aktivieren|attiva|ativar)\b""")
     private val MULTI_SPACE_REGEX = Regex("""\s+""")
+
+    private val DEVICE_ADMIN_ACTIVATION_PHRASES = listOf(
+        "activate device admin",
+        "activate this device admin",
+        "activate admin",
+        "enable device admin",
+        "turn on device admin",
+        "allow this app to be a device admin"
+    )
+
+    private val DEVICE_ADMIN_DISALLOW_ACTIVATION_PHRASES = listOf(
+        "deactivate",
+        "remove device admin",
+        "this admin app is active",
+        "active admin"
+    )
 
     private val SETTINGS_TAMPER_PHRASES = listOf(
         "app info",
@@ -107,6 +125,7 @@ object AntiTamperClassifier {
         for (raw in texts) {
             val lower = normalizeText(raw)
             if (lower.contains(TARGET_APP_NAME_LOWER) ||
+                lower.contains(TARGET_LEGACY_APP_NAME_LOWER) ||
                 lower.contains(TARGET_PACKAGE_LOWER) ||
                 (ownPkgLower.isNotEmpty() && lower.contains(ownPkgLower))
             ) {
@@ -134,16 +153,22 @@ object AntiTamperClassifier {
      * standalone "uninstall". (Note: "uninstallation" in GemVault's explanation text does
      * not match the word-boundary regex.)
      */
-    fun isDeviceAdminActivationAllowed(texts: Iterable<String>): Boolean {
+    fun isDeviceAdminActivationAllowed(
+        texts: Iterable<String>,
+        className: String = ""
+    ): Boolean {
+        val isDeviceAdminAddScreen = className.lowercase(Locale.ROOT).contains("deviceadminadd")
         var sawActivate = false
         for (raw in texts) {
             val lower = normalizeText(raw)
             if (lower.isEmpty()) continue
-            if (lower.contains("deactivate") || UNINSTALL_WORD_REGEX.containsMatchIn(lower)) {
+            if (DEVICE_ADMIN_DISALLOW_ACTIVATION_PHRASES.any { lower.contains(it) } ||
+                UNINSTALL_WORD_REGEX.containsMatchIn(lower)
+            ) {
                 return false
             }
-            if (lower.contains("activate device admin") ||
-                lower.contains("activate this device admin")
+            if (DEVICE_ADMIN_ACTIVATION_PHRASES.any { lower.contains(it) } ||
+                (isDeviceAdminAddScreen && ACTIVATE_WORD_REGEX.containsMatchIn(lower))
             ) {
                 sawActivate = true
             }
@@ -210,7 +235,7 @@ object AntiTamperClassifier {
             if (normalizedTexts.isEmpty() && !isDeviceAdminClass(window.className)) continue
 
             // Hard Invariant #6: never block the Device Admin activation prompt.
-            if (isDeviceAdminActivationAllowed(normalizedTexts)) {
+            if (isDeviceAdminActivationAllowed(normalizedTexts, window.className)) {
                 continue
             }
 
@@ -302,7 +327,7 @@ object AntiTamperClassifier {
                 if (!isPkgInstaller && !isSettings && !isSystemDialog) continue
 
                 val normalizedTexts = window.texts.map(::normalizeText).filter { it.isNotEmpty() }
-                if (isDeviceAdminActivationAllowed(normalizedTexts)) continue
+                if (isDeviceAdminActivationAllowed(normalizedTexts, window.className)) continue
 
                 val hasConfirm = normalizedTexts.any { text ->
                     CONFIRM_DIALOG_PHRASES.any { text.contains(it) }

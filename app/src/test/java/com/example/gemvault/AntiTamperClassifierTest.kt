@@ -419,4 +419,91 @@ class AntiTamperClassifierTest {
             ).shouldBlock
         )
     }
+
+    @Test
+    fun allowsGeneralSettingsListsAndOemLocalizedActivation_whileBlockingFreewillAndGemVaultTamper() {
+        // Settings app list mentioning "Device admin apps" or "App info" without Freewill must NOT block
+        val adminListWithoutFreewill = listOf(
+            TamperWindowSnapshot(
+                packageName = "com.android.settings",
+                className = "com.android.settings.Settings\$DeviceAdminSettingsActivity",
+                texts = listOf("Device admin apps", "Find My Device", "Company Portal")
+            )
+        )
+        assertFalse(
+            AntiTamperClassifier.classify(
+                windows = adminListWithoutFreewill,
+                isStrictModeActive = true,
+                isUninstallProtected = true
+            ).shouldBlock
+        )
+
+        val appInfoListWithoutFreewill = listOf(
+            TamperWindowSnapshot(
+                packageName = "com.android.settings",
+                className = "com.android.settings.SubSettings",
+                texts = listOf("App info", "Disable", "Force stop", "Calculator")
+            )
+        )
+        assertFalse(
+            AntiTamperClassifier.classify(
+                windows = appInfoListWithoutFreewill,
+                isStrictModeActive = true,
+                isUninstallProtected = true
+            ).shouldBlock
+        )
+
+        // OEM / localized Device Admin activation screens must be allowed
+        val oemActivate = listOf(
+            TamperWindowSnapshot(
+                packageName = "com.miui.securitycenter",
+                className = "com.android.settings.applications.specialaccess.deviceadmin.DeviceAdminAdd",
+                texts = listOf("Freewill", "Activar", "Cancelar")
+            )
+        )
+        assertFalse(
+            AntiTamperClassifier.classify(
+                windows = oemActivate,
+                isStrictModeActive = true,
+                isUninstallProtected = true
+            ).shouldBlock
+        )
+        assertTrue(
+            AntiTamperClassifier.isDeviceAdminActivationAllowed(
+                texts = listOf("Freewill", "Activar", "Cancelar"),
+                className = "com.android.settings.DeviceAdminAdd"
+            )
+        )
+
+        // Freewill / legacy GemVault App Info and Deactivate screens must still block
+        val freewillDeactivate = listOf(
+            TamperWindowSnapshot(
+                packageName = "com.android.settings",
+                className = "com.android.settings.applications.specialaccess.deviceadmin.DeviceAdminAdd",
+                texts = listOf("Device admin app", "Freewill", "Deactivate this device admin app", "Cancel")
+            )
+        )
+        assertTrue(
+            AntiTamperClassifier.classify(
+                windows = freewillDeactivate,
+                isStrictModeActive = true,
+                isUninstallProtected = true
+            ).shouldBlock
+        )
+
+        val legacyGemVaultAppInfo = listOf(
+            TamperWindowSnapshot(
+                packageName = "com.android.settings",
+                className = "com.android.settings.applications.InstalledAppDetails",
+                texts = listOf("App info", "GemVault", "Disable", "Force stop")
+            )
+        )
+        assertTrue(
+            AntiTamperClassifier.classify(
+                windows = legacyGemVaultAppInfo,
+                isStrictModeActive = true,
+                isUninstallProtected = false
+            ).shouldBlock
+        )
+    }
 }

@@ -422,10 +422,28 @@ object BrowserBlockerEngine {
             return true
         }
 
-        val combined = "${parsed.host} ${parsed.path} ${parsed.query}"
+        val hostTokens = hostNoMobile
             .lowercase(Locale.ROOT)
-        val tokens = combined.split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
-        return tokens.any { it in ADULT_TOKENS }
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.isNotEmpty() }
+        if (hostTokens.any { it in ADULT_TOKENS }) {
+            return true
+        }
+
+        // Never match adult tokens in raw query strings or on search engine / benign search paths
+        // (e.g., "https://www.google.com/search?q=how+to+block+nsfw").
+        val isSearchHost = hostNoMobile == "google.com" || hostNoMobile.endsWith(".google.com") ||
+            hostNoMobile == "duckduckgo.com" || hostNoMobile.endsWith(".duckduckgo.com") ||
+            hostNoMobile == "bing.com" || hostNoMobile.endsWith(".bing.com") ||
+            hostNoMobile == "search.yahoo.com" || hostNoMobile == "search.brave.com"
+        val lowerPath = parsed.path.lowercase(Locale.ROOT)
+        val isSearchPath = lowerPath == "/search" || lowerPath.startsWith("/search/")
+        if (isSearchHost || isSearchPath) {
+            return false
+        }
+
+        val pathTokens = lowerPath.split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+        return pathTokens.any { it in ADULT_TOKENS }
     }
 
     private fun cleanPattern(rawPattern: String): String =

@@ -144,6 +144,9 @@ class ShortsBlockerService : AccessibilityService() {
     @Volatile
     private var lastHighFreqNonDeepCheckMs: Long = 0L
 
+    @Volatile
+    private var lastAntiTamperContentScanElapsedMs: Long = 0L
+
     private var lastHomePressTime = 0L
     private var lastBackPressTime = 0L
     private var lastHomeBounceTime = 0L
@@ -240,6 +243,7 @@ class ShortsBlockerService : AccessibilityService() {
             packageReceiverRegistered = false
             runCatching { unregisterReceiver(packageAddedReceiver) }
         }
+        AppBlockerInterceptor.dismissOverlay(applicationContext)
         AccessibilityOverlayBridge.detach(this)
         TransientShieldOverlay.dismiss()
         clearWorkerCallbacks()
@@ -567,16 +571,13 @@ class ShortsBlockerService : AccessibilityService() {
         if ((windowsChanged && isUnlocked) || blockSplit || blockFloat) {
             if (blockSplit || blockFloat) {
                 val ownPkg = applicationContext.packageName
-                val isGemVaultFocused = MultiWindowGuard.isPackageActiveOrFocused(this, ownPkg)
-                val hasVisibleIme = runCatching { windows }.getOrNull()
-                    ?.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } == true
                 val appWindows = MultiWindowGuard.readApplicationWindows(this, setOf("com.android.systemui"))
                 val screenBounds = MultiWindowGuard.getScreenBounds(this)
                 val violation = MultiWindowDetector.detectViolation(
                     windows = appWindows,
                     screenBounds = screenBounds,
                     blockSplitScreen = blockSplit,
-                    blockFloatingWindow = blockFloat && !hasVisibleIme && !isGemVaultFocused,
+                    blockFloatingWindow = blockFloat,
                     excludedPackages = setOf(ownPkg),
                     isPackageRestricted = { pkg ->
                         pkg != ownPkg &&
@@ -954,10 +955,10 @@ class ShortsBlockerService : AccessibilityService() {
                         )
                         return
                     }
-                    if (showingPart4OverlayPackage == activePackage) {
-                        showingPart4OverlayPackage = null
-                        AppBlockerInterceptor.dismissOverlay(applicationContext)
-                    }
+                }
+                if (showingPart4OverlayPackage == activePackage) {
+                    showingPart4OverlayPackage = null
+                    AppBlockerInterceptor.dismissOverlay(applicationContext)
                 }
             } else if (showingPart4OverlayPackage == activePackage) {
                 showingPart4OverlayPackage = null
@@ -1378,6 +1379,19 @@ class ShortsBlockerService : AccessibilityService() {
         }
     }
 
+    private fun isTamperRelevantPackage(
+        pkg: String,
+        cls: String = "",
+        rules: ExternalDetectionRules
+    ): Boolean {
+        if (pkg.isBlank()) return false
+        return ShortsDetectionRules.isSettingsPackage(pkg, rules) ||
+            ShortsDetectionRules.isPackageInstaller(pkg) ||
+            pkg == "android" ||
+            pkg in OEM_SECURITY_SETTINGS_PACKAGES ||
+            AntiTamperClassifier.isDeviceAdminClass(cls)
+    }
+
     private fun isPotentiallyTamperRelevantEvent(
         eventType: Int,
         eventPkg: String,
@@ -1386,14 +1400,13 @@ class ShortsBlockerService : AccessibilityService() {
         if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
         ) {
-            return true
+            return isTamperRelevantPackage(eventPkg, "", rules) ||
+                isTamperRelevantPackage(currentForegroundPackage, "", rules) ||
+                eventPkg.isBlank()
         }
         if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            return ShortsDetectionRules.isSettingsPackage(eventPkg, rules) ||
-                ShortsDetectionRules.isPackageInstaller(eventPkg) ||
-                eventPkg == "android" ||
-                ShortsDetectionRules.isSettingsPackage(currentForegroundPackage, rules) ||
-                ShortsDetectionRules.isPackageInstaller(currentForegroundPackage)
+            return isTamperRelevantPackage(eventPkg, "", rules) ||
+                isTamperRelevantPackage(currentForegroundPackage, "", rules)
         }
         return false
     }
@@ -1402,12 +1415,49 @@ class ShortsBlockerService : AccessibilityService() {
         event: AccessibilityEvent?,
         rules: ExternalDetectionRules
     ): AntiTamperDecision {
-        val snapshots = ArrayList<TamperWindowSnapshot>(8)
+        val eventType = event?.eventType
         val eventCls = event?.className?.toString().orEmpty()
         val eventPkg = event?.packageName?.toString().orEmpty()
 
-        // 1. Inspect event.source first (catches fast floating AlertDialog popups immediately).
+        // Throttle TYPE_WINDOW_CONTENT_CHANGED anti-tamper scans while keeping
+        // TYPE_WINDOW_STATE_CHANGED and explicit sweeps immediate.
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            val nowElapsed = SystemClock.elapsedRealtime()
+            if (nowElapsed - lastAntiTamperContentScanElapsedMs < ANTI_TAMPER_CONTENT_THROTTLE_MS) {
+                return AntiTamperDecision(shouldBlock = false)
+            }
+            lastAntiTamperContentScanElapsedMs = nowElapsed
+        }
+
+        // Only run anti-tamper hierarchy scans when the event, foreground, or active window
+        // belongs to Settings, PackageInstaller, or a known Device Admin / OEM security package.
+        val hasRelevantPackageHint = isTamperRelevantPackage(eventPkg, eventCls, rules) ||
+            isTamperRelevantPackage(currentForegroundPackage, "", rules)
+        val activeRootForCheck = if (!hasRelevantPackageHint) {
+            runCatching { rootInActiveWindow }.getOrNull()
+        } else {
+            null
+        }
+        val activeRootRelevant = try {
+            val activePkg = activeRootForCheck?.packageName?.toString().orEmpty()
+            val activeCls = activeRootForCheck?.className?.toString().orEmpty()
+            isTamperRelevantPackage(activePkg, activeCls, rules)
+        } finally {
+            @Suppress("DEPRECATION")
+            activeRootForCheck?.recycle()
+        }
+        if (!hasRelevantPackageHint && !activeRootRelevant) {
+            // For TYPE_WINDOWS_CHANGED (e.g., floating popup over launcher), check only window
+            // root package names without traversing non-tamper hierarchies.
+            if (eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED && event != null) {
+                return AntiTamperDecision(shouldBlock = false)
+            }
+        }
+
+        val snapshots = ArrayList<TamperWindowSnapshot>(8)
         val ownPkg = applicationContext.packageName
+
+        // 1. Inspect event.source first (catches fast floating AlertDialog popups immediately).
         val sourceNode = runCatching { event?.source }.getOrNull()
         if (sourceNode != null) {
             try {
@@ -1416,11 +1466,12 @@ class ShortsBlockerService : AccessibilityService() {
                 val srcCls = sourceNode.className?.toString().orEmpty().ifBlank { eventCls }
                 if (srcWinType != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
                     srcPkg.isNotBlank() &&
-                    !srcPkg.equals(ownPkg, ignoreCase = true)
+                    !srcPkg.equals(ownPkg, ignoreCase = true) &&
+                    isTamperRelevantPackage(srcPkg, srcCls, rules)
                 ) {
                     val texts = ArrayList<String>(32)
                     val viewIds = ArrayList<String>(16)
-                    collectTamperNodeData(sourceNode, 0, texts, viewIds)
+                    collectTamperNodeData(sourceNode, 0, texts, viewIds, IntArray(1))
                     if (texts.isNotEmpty() || AntiTamperClassifier.isDeviceAdminClass(srcCls)) {
                         snapshots.add(
                             TamperWindowSnapshot(
@@ -1438,7 +1489,11 @@ class ShortsBlockerService : AccessibilityService() {
                 @Suppress("DEPRECATION")
                 sourceNode.recycle()
             }
-        } else if (event != null && eventPkg.isNotBlank() && !eventPkg.equals(ownPkg, ignoreCase = true)) {
+        } else if (event != null &&
+            eventPkg.isNotBlank() &&
+            !eventPkg.equals(ownPkg, ignoreCase = true) &&
+            isTamperRelevantPackage(eventPkg, eventCls, rules)
+        ) {
             val eventTexts = event.text.mapNotNull { it?.toString()?.takeIf { s -> s.isNotBlank() } }
             val descText = event.contentDescription?.toString()?.takeIf { it.isNotBlank() }
             val combined = if (descText != null) eventTexts + descText else eventTexts
@@ -1454,8 +1509,9 @@ class ShortsBlockerService : AccessibilityService() {
             }
         }
 
-        // 2. Inspect ALL interactive windows (sees floating dialogs on top of Settings/Home),
-        // strictly skipping GemVault's own package and TYPE_ACCESSIBILITY_OVERLAY windows.
+        // 2. Inspect ALL interactive tamper-relevant windows (sees floating dialogs on top of
+        // Settings/Home), strictly skipping GemVault's own package and TYPE_ACCESSIBILITY_OVERLAY.
+        val scannedWindowIds = HashSet<Int>()
         val windowsList = runCatching { windows }.getOrNull().orEmpty()
         for (window in windowsList) {
             if (window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
@@ -1467,14 +1523,16 @@ class ShortsBlockerService : AccessibilityService() {
             try {
                 val winPkg = rootNode.packageName?.toString().orEmpty()
                 if (winPkg.isBlank() || winPkg.equals(ownPkg, ignoreCase = true)) continue
-                val texts = ArrayList<String>(48)
-                val viewIds = ArrayList<String>(24)
-                collectTamperNodeData(rootNode, 0, texts, viewIds)
                 val winCls = if (winPkg == eventPkg && eventCls.isNotBlank()) {
                     eventCls
                 } else {
                     rootNode.className?.toString().orEmpty()
                 }
+                if (!isTamperRelevantPackage(winPkg, winCls, rules)) continue
+                scannedWindowIds.add(window.id)
+                val texts = ArrayList<String>(48)
+                val viewIds = ArrayList<String>(24)
+                collectTamperNodeData(rootNode, 0, texts, viewIds, IntArray(1))
                 val isFloating = window.type == AccessibilityWindowInfo.TYPE_SYSTEM ||
                     AntiTamperClassifier.isDialogOrDeviceAdminClass(winCls)
                 snapshots.add(
@@ -1492,38 +1550,46 @@ class ShortsBlockerService : AccessibilityService() {
             }
         }
 
-        // 3. Also inspect rootInActiveWindow in case windows list missed the active window.
+        // 3. Also inspect rootInActiveWindow only if not already scanned in pass 2.
         val activeRoot = runCatching { rootInActiveWindow }.getOrNull()
         if (activeRoot != null) {
             try {
-                val activeWinType = runCatching { activeRoot.window?.type }.getOrNull()
-                val activePkg = activeRoot.packageName?.toString().orEmpty()
-                if (activeWinType != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
-                    activePkg.isNotBlank() &&
-                    !activePkg.equals(ownPkg, ignoreCase = true)
-                ) {
-                    val texts = ArrayList<String>(48)
-                    val viewIds = ArrayList<String>(24)
-                    collectTamperNodeData(activeRoot, 0, texts, viewIds)
+                val activeWindowId = activeRoot.windowId
+                if (activeWindowId !in scannedWindowIds) {
+                    val activeWinType = runCatching { activeRoot.window?.type }.getOrNull()
+                    val activePkg = activeRoot.packageName?.toString().orEmpty()
                     val activeCls = if (activePkg == eventPkg && eventCls.isNotBlank()) {
                         eventCls
                     } else {
                         activeRoot.className?.toString().orEmpty()
                     }
-                    snapshots.add(
-                        TamperWindowSnapshot(
-                            packageName = activePkg,
-                            className = activeCls,
-                            texts = texts,
-                            viewIds = viewIds,
-                            isFloatingOrDialog = AntiTamperClassifier.isDialogOrDeviceAdminClass(activeCls)
+                    if (activeWinType != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+                        activePkg.isNotBlank() &&
+                        !activePkg.equals(ownPkg, ignoreCase = true) &&
+                        isTamperRelevantPackage(activePkg, activeCls, rules)
+                    ) {
+                        val texts = ArrayList<String>(48)
+                        val viewIds = ArrayList<String>(24)
+                        collectTamperNodeData(activeRoot, 0, texts, viewIds, IntArray(1))
+                        snapshots.add(
+                            TamperWindowSnapshot(
+                                packageName = activePkg,
+                                className = activeCls,
+                                texts = texts,
+                                viewIds = viewIds,
+                                isFloatingOrDialog = AntiTamperClassifier.isDialogOrDeviceAdminClass(activeCls)
+                            )
                         )
-                    )
+                    }
                 }
             } finally {
                 @Suppress("DEPRECATION")
                 activeRoot.recycle()
             }
+        }
+
+        if (snapshots.isEmpty()) {
+            return AntiTamperDecision(shouldBlock = false)
         }
 
         return AntiTamperClassifier.classify(
@@ -1539,18 +1605,26 @@ class ShortsBlockerService : AccessibilityService() {
         node: AccessibilityNodeInfo,
         depth: Int,
         outTexts: MutableList<String>,
-        outViewIds: MutableList<String>
+        outViewIds: MutableList<String>,
+        visitedNodes: IntArray
     ) {
-        if (depth > MAX_TREE_DEPTH || outTexts.size >= 160) return
+        if (depth > ANTI_TAMPER_MAX_DEPTH ||
+            visitedNodes[0] >= ANTI_TAMPER_MAX_NODES ||
+            outTexts.size >= 160
+        ) {
+            return
+        }
+        visitedNodes[0]++
         node.text?.toString()?.takeIf { it.isNotBlank() }?.let { outTexts.add(it) }
         node.contentDescription?.toString()?.takeIf { it.isNotBlank() }?.let { outTexts.add(it) }
         node.viewIdResourceName?.takeIf { it.isNotBlank() }?.let {
             if (outViewIds.size < 80) outViewIds.add(it)
         }
         for (i in 0 until node.childCount) {
+            if (visitedNodes[0] >= ANTI_TAMPER_MAX_NODES) break
             val child = node.getChild(i) ?: continue
             try {
-                collectTamperNodeData(child, depth + 1, outTexts, outViewIds)
+                collectTamperNodeData(child, depth + 1, outTexts, outViewIds, visitedNodes)
             } finally {
                 @Suppress("DEPRECATION")
                 child.recycle()
@@ -1975,6 +2049,22 @@ class ShortsBlockerService : AccessibilityService() {
         private const val COALESCE_WINDOW_MS = 200L
         private const val NON_DEEP_LIMIT_RECHECK_MS = 2_500L
         private const val MAX_TREE_DEPTH = 32
+        private const val ANTI_TAMPER_MAX_DEPTH = 20
+        private const val ANTI_TAMPER_MAX_NODES = 250
+        private const val ANTI_TAMPER_CONTENT_THROTTLE_MS = 120L
+        private val OEM_SECURITY_SETTINGS_PACKAGES = setOf(
+            "com.miui.securitycenter",
+            "com.coloros.safecenter",
+            "com.oplus.safecenter",
+            "com.vivo.permissionmanager",
+            "com.samsung.android.lool",
+            "com.samsung.android.sm",
+            "com.huawei.systemmanager",
+            "com.oneplus.security",
+            "com.transsion.phonemaster",
+            "com.android.settings",
+            "com.google.android.settings"
+        )
         private const val APP_NAME_LOWER = "freewill"
         private val VOLATILE_TIME_OR_COUNT_REGEX =
             Regex("""^\d+(?:[.,:]\d+)*(?:\s*[kmbKMB])?(?:\s+(?:views?|likes?|comments?|watching))?$""")

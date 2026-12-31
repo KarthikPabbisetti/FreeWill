@@ -10,6 +10,7 @@ import com.example.gemvault.AppDeviceAdminReceiver
 import com.example.gemvault.DetoxTimerManager
 import com.example.gemvault.ExternalDetectionRules
 import com.example.gemvault.ShortsDetectionRules
+import com.example.gemvault.blocker.BlockerEngineCoordinator
 import com.example.gemvault.data.local.DirectBootLockStore
 import com.example.gemvault.data.local.DirectBootReadResult
 import com.example.gemvault.data.local.GemVaultDatabase
@@ -616,6 +617,12 @@ class FocusEngineCoordinator private constructor(
             withContext(Dispatchers.IO) {
                 saveRunningLocked(resumedFocus)
                 lastCheckpointSaveElapsedMs = nowElapsed
+                rearmStrictLockIfNeededLocked(
+                    state = resumedFocus,
+                    nowElapsed = nowElapsed,
+                    nowWall = System.currentTimeMillis(),
+                    bootCount = bootCount
+                )
             }
             _runtimeState.value = resumedFocus
             FocusChimePlayer.playShortChime(appContext)
@@ -886,6 +893,12 @@ class FocusEngineCoordinator private constructor(
         withContext(Dispatchers.IO) {
             saveRunningLocked(resumed)
             lastCheckpointSaveElapsedMs = nowElapsed
+            rearmStrictLockIfNeededLocked(
+                state = resumed,
+                nowElapsed = nowElapsed,
+                nowWall = System.currentTimeMillis(),
+                bootCount = bootCount
+            )
         }
         _runtimeState.value = resumed
         return resumed
@@ -1436,6 +1449,49 @@ class FocusEngineCoordinator private constructor(
     private fun computeClampedPhaseElapsed(state: FocusRuntimeState, rawElapsed: Long): Long =
         if (state.phaseTargetMs > 0L) minOf(rawElapsed, state.phaseTargetMs) else rawElapsed
 
+    private suspend fun rearmStrictLockIfNeededLocked(
+        state: FocusRuntimeState,
+        nowElapsed: Long,
+        nowWall: Long,
+        bootCount: Int
+    ) {
+        val ultra = state.config.ultraFocus
+        if (state.config.mode == FocusMode.STOPWATCH || !ultra.strictMode) return
+        val remainingMs = computeTotalEstimatedRemainingMs(state, minDurationMs = 0L)
+        if (remainingMs <= 0L) return
+        val lockInstanceId = if (activeLockInstanceId != null && activeLockStartWallMs == state.startWallMs) {
+            activeLockInstanceId!!
+        } else {
+            generatePolicyInstanceId(state.sessionId, state.startWallMs)
+        }
+        val lockEntity = StrictLockStateEntity(
+            lockId = STRICT_LOCK_ID,
+            sourceType = "FOCUS_SESSION",
+            sourceId = state.sessionId.toString(),
+            startWallMs = state.startWallMs,
+            startElapsedRealtimeMs = nowElapsed,
+            durationMs = remainingMs,
+            bootCountAtStart = bootCount,
+            accumulatedPreRebootMs = 0L,
+            hideHomeScreen = ultra.blockHomeScreen,
+            blockSplitScreen = ultra.strictMode,
+            blockFloatingWindow = ultra.strictMode,
+            uninstallProtected = ultra.uninstallProtection || ultra.strictMode
+        )
+        val persisted = lockRepository.upsertValidatedLock(
+            entity = lockEntity,
+            instanceId = lockInstanceId,
+            nowElapsedMs = nowElapsed,
+            nowWallMs = nowWall
+        )
+        if (persisted) {
+            activeLockInstanceId = lockInstanceId
+            activeLockStartWallMs = state.startWallMs
+        } else {
+            _recoveryState.value = FocusRecoveryState.REPAIR_PENDING
+        }
+    }
+
     private fun computeTotalEstimatedRemainingMs(
         state: FocusRuntimeState,
         minDurationMs: Long = 60_000L,
@@ -1446,6 +1502,17 @@ class FocusEngineCoordinator private constructor(
         }
         val effectiveElapsed = rawPhaseElapsedOverride ?: state.phaseElapsedMs
         val currentRemaining = (state.phaseTargetMs - effectiveElapsed).coerceAtLeast(0L)
+        if (state.isOnManualBreak) {
+            if (state.config.mode == FocusMode.TIMER) {
+                val savedRemainingFocusMs = (state.config.timerDurationMs - state.totalFocusElapsedMs)
+                    .coerceAtLeast(0L)
+                val total = currentRemaining + savedRemainingFocusMs
+                return if (minDurationMs > 0L) total.coerceAtLeast(minDurationMs) else total
+            }
+            if (state.config.mode == FocusMode.STOPWATCH) {
+                return if (minDurationMs > 0L) currentRemaining.coerceAtLeast(minDurationMs) else currentRemaining
+            }
+        }
         if (state.config.mode != FocusMode.POMODORO) {
             return if (minDurationMs > 0L) currentRemaining.coerceAtLeast(minDurationMs) else currentRemaining
         }
@@ -1708,7 +1775,10 @@ class FocusEngineCoordinator private constructor(
                 storage, DetoxTimerManager.Platform.INSTAGRAM, elapsed, bootCount, persistCheckpoint = false
             ).isActive
 
-            if (ytActive || igActive || DirectBootLockStore.hasActiveStrictLock(appContext)) {
+            val antiTamperActive = runCatching {
+                BlockerEngineCoordinator.getInstance(appContext).isAntiTamperActiveInMemory()
+            }.getOrDefault(false)
+            if (antiTamperActive || ytActive || igActive || DirectBootLockStore.hasActiveStrictLock(appContext)) {
                 return false
             }
 

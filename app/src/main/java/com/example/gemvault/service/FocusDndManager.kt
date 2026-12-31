@@ -149,7 +149,9 @@ object FocusDndManager {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (!prefs.getBoolean(KEY_HAS_PRIOR_FILTER, false)) return
         val prior = prefs.getInt(KEY_PRIOR_FILTER, NotificationManager.INTERRUPTION_FILTER_ALL)
-        prefs.edit().remove(KEY_HAS_PRIOR_FILTER).apply()
-        runCatching { nm.setInterruptionFilter(prior) }
+        runCatching {
+            nm.setInterruptionFilter(prior)
+            prefs.edit().remove(KEY_HAS_PRIOR_FILTER).apply()
+        }
     }
 }

@@ -496,6 +496,7 @@ class MainActivity : ComponentActivity() {
         targetIntent.removeExtra(BlockOverlayController.EXTRA_OPEN_TAB)
 
         if (targetIntent.getBooleanExtra(FocusStreakWidget.EXTRA_START_FOCUS, false)) {
+            requestedOpenTabState.value = "focus"
             startFocusLauncherTriggerState.intValue += 1
         }
         targetIntent.removeExtra(FocusStreakWidget.EXTRA_START_FOCUS)

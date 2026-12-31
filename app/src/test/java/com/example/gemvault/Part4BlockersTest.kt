@@ -839,4 +839,34 @@ class Part4BlockersTest {
         assertFalse(softBackInvoked)
         assertTrue(strictHomeInvoked)
     }
+
+    @Test
+    fun browserBlocker_isAdultContentIgnoresBenignSearchQueriesAndBlocksAdultDomains() {
+        val benignSearch = BrowserBlockerEngine.normalizeUrlOrDomain(
+            "https://www.google.com/search?q=how+to+block+nsfw"
+        )
+        assertNotNull(benignSearch)
+        assertFalse(BrowserBlockerEngine.isAdultContent(benignSearch!!))
+
+        val benignDuck = BrowserBlockerEngine.normalizeUrlOrDomain(
+            "https://duckduckgo.com/?q=porn+addiction+recovery+science"
+        )
+        assertNotNull(benignDuck)
+        assertFalse(BrowserBlockerEngine.isAdultContent(benignDuck!!))
+
+        val adultDomain = BrowserBlockerEngine.normalizeUrlOrDomain("https://www.pornhub.com/video")
+        assertNotNull(adultDomain)
+        assertTrue(BrowserBlockerEngine.isAdultContent(adultDomain!!))
+
+        val adultSubdomainToken = BrowserBlockerEngine.normalizeUrlOrDomain("https://nsfw.example.com/feed")
+        assertNotNull(adultSubdomainToken)
+        assertTrue(BrowserBlockerEngine.isAdultContent(adultSubdomainToken!!))
+
+        val defaultPayload = BlockOverlayPayload.CalmHardBlock(
+            packageName = ShortsDetectionRules.YOUTUBE_PACKAGE,
+            appName = "YouTube",
+            isFocusModeBlock = true
+        )
+        assertFalse(defaultPayload.showYouTubeStudyPrompt)
+    }
 }

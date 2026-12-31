@@ -126,7 +126,7 @@ sealed interface BlockOverlayPayload {
         val isFocusModeBlock: Boolean,
         val titleOverride: String? = null,
         val subtitleOverride: String? = null,
-        val showYouTubeStudyPrompt: Boolean = true,
+        val showYouTubeStudyPrompt: Boolean = false,
         val emergencyUsesRemaining: Int = 0,
         val softBackExit: Boolean = false,
         val softBackSurfaceKey: String = packageName,
@@ -209,10 +209,32 @@ class BlockOverlayController(
     }
 
     private fun showInternal(payload: BlockOverlayPayload) {
-        if (overlayRootView != null) {
-            showingPayload = payload
-            activePayload = payload
-            return
+        val existingRoot = overlayRootView
+        if (existingRoot != null) {
+            if (existingRoot.isAttachedToWindow && existingRoot.windowToken != null) {
+                showingPayload = payload
+                activePayload = payload
+                return
+            }
+            // Clear stale detached overlay reference (e.g., after AccessibilityService restart)
+            // and proceed to attach a fresh overlay.
+            val staleCompose = composeView
+            val staleOwner = lifecycleOwner
+            val staleWm = currentWindowManager
+            overlayRootView = null
+            composeView = null
+            lifecycleOwner = null
+            currentWindowManager = null
+            staleCompose?.let {
+                it.animate().cancel()
+                it.clearAnimation()
+            }
+            existingRoot.animate().cancel()
+            existingRoot.clearAnimation()
+            if (staleWm != null) {
+                runCatching { staleWm.removeViewImmediate(existingRoot) }
+            }
+            staleOwner?.detach()
         }
 
         val accessibilityService = AccessibilityOverlayBridge.getService()
@@ -598,46 +620,6 @@ private fun CalmLockOverlayContent(
                         fontFeatureSettings = TABULAR_NUMBERS_FEATURE
                     )
                 )
-
-                if (payload.showYouTubeStudyPrompt && payload.packageName == ShortsDetectionRules.YOUTUBE_PACKAGE) {
-                    Spacer(modifier = Modifier.height(24.dp))
-                    Surface(
-                        onClick = onOpenYouTubeStudy,
-                        shape = RoundedCornerShape(18.dp),
-                        color = GemVaultPalette.SurfaceCardL1,
-                        border = BorderStroke(1.dp, GemVaultPalette.CardHairline)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayCircle,
-                                contentDescription = null,
-                                tint = GemVaultPalette.AuroraGreen,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = "Want to study on YouTube? Block shorts & distracting channels",
-                                style = TextStyle(
-                                    fontFamily = FontFamily.SansSerif,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 13.sp,
-                                    color = GemVaultPalette.TextPrimaryDark
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = GemVaultPalette.AuroraGreen
-                            )
-                        }
-                    }
-                }
             }
 
             Column(

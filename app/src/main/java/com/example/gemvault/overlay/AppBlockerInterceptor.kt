@@ -295,7 +295,7 @@ object AppBlockerInterceptor {
         isFocusModeBlock: Boolean,
         titleOverride: String? = null,
         subtitleOverride: String? = null,
-        showYouTubeStudyPrompt: Boolean = true,
+        showYouTubeStudyPrompt: Boolean = false,
         emergencyUsesRemaining: Int = 0
     ) {
         val appContext = context.applicationContext

@@ -117,17 +117,13 @@ class BlockerEngineCoordinator private constructor(
                 val baseRulesFlow = combine(
                     prefsRepo.userPreferences,
                     db.shortFormRuleDao().observeAll(),
-                    db.ytChannelWhitelistDao().observeAll(),
                     db.websiteRuleDao().observeAll(),
                     db.appLimitDao().observeAll()
-                ) { prefs, shortRules, ytWhitelist, websiteRules, appLimits ->
+                ) { prefs, shortRules, websiteRules, appLimits ->
                     PartialRules(
                         prefs = prefs,
                         shortFormRules = shortRules.associateBy { it.platformKey },
-                        ytWhitelistedKeys = ytWhitelist.mapNotNull { entry ->
-                            YouTubeStudyModeEngine.normalizeChannelKey(entry.normalizedKey.ifBlank { entry.displayName })
-                                .takeIf { it.isNotEmpty() }
-                        }.toSet(),
+                        ytWhitelistedKeys = emptySet(),
                         websiteRules = websiteRules,
                         appLimitsByPackage = appLimits.associateBy { it.packageName }
                     )

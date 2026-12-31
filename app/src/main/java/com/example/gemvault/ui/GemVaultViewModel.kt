@@ -74,8 +74,11 @@ import com.example.gemvault.widget.GemVaultWidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -898,14 +901,21 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
 
     // --- Schedule Actions ---
 
+    private val _scheduleErrorMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val scheduleErrorMessages: SharedFlow<String> = _scheduleErrorMessages.asSharedFlow()
+
     private fun handleScheduleMutationResult(result: ScheduleMutationResult) {
-        when (result) {
+        val message = when (result) {
             ScheduleMutationResult.Applied,
-            ScheduleMutationResult.Unchanged,
-            ScheduleMutationResult.NotFound,
-            ScheduleMutationResult.NotEligible,
-            ScheduleMutationResult.RepairPending,
-            is ScheduleMutationResult.Invalid -> Unit
+            ScheduleMutationResult.Unchanged -> null
+            ScheduleMutationResult.NotFound -> "Schedule not found."
+            ScheduleMutationResult.NotEligible -> "This schedule cannot be updated right now."
+            ScheduleMutationResult.RepairPending -> "Schedule update is pending recovery. Please retry shortly."
+            is ScheduleMutationResult.Invalid -> result.reason.takeIf { it.isNotBlank() }
+                ?: "Invalid schedule change."
+        }
+        if (message != null) {
+            _scheduleErrorMessages.tryEmit(message)
         }
     }
 
