@@ -10,6 +10,7 @@ import com.example.gemvault.data.local.DirectBootLockSnapshot
 import com.example.gemvault.data.local.DirectBootLockStore
 import com.example.gemvault.data.local.EffectiveLockStateSource
 import com.example.gemvault.data.local.GemVaultDatabase
+import com.example.gemvault.data.local.StrictLockRecoveryDecisionEngine
 import com.example.gemvault.data.local.StrictLockRecoveryRepository
 import com.example.gemvault.data.local.UserPreferences
 import com.example.gemvault.data.local.UserPreferencesRepository
@@ -168,15 +169,36 @@ class BlockerEngineCoordinator private constructor(
 
     fun consumeFocusJustExpired(): Boolean = focusCoordinator.consumeFocusJustExpired()
 
-    fun isAnyScheduleActiveNow(now: LocalDateTime = LocalDateTime.now()): Boolean =
-        snapshot.schedules.any { isScheduleWindowActiveNow(it, now) }
+    private fun activeMonotonicScheduleIds(): Set<Long> {
+        val ids = mutableSetOf<Long>()
+        for (lock in snapshotActiveStrictLocks()) {
+            if (lock.sourceType == StrictLockRecoveryDecisionEngine.SOURCE_SCHEDULE) {
+                lock.sourceId.toLongOrNull()?.let { ids.add(it) }
+            }
+        }
+        for (lock in DirectBootLockStore.evaluateActiveLocks(appContext)) {
+            if (lock.sourceType == StrictLockRecoveryDecisionEngine.SOURCE_SCHEDULE) {
+                lock.sourceId.toLongOrNull()?.let { ids.add(it) }
+            }
+        }
+        return ids
+    }
+
+    fun isAnyScheduleActiveNow(now: LocalDateTime = LocalDateTime.now()): Boolean {
+        val monotonicIds = activeMonotonicScheduleIds()
+        return snapshot.schedules.any {
+            isScheduleWindowActiveNow(it, now) ||
+                (it.isEnabled && it.isStrict && it.id in monotonicIds)
+        }
+    }
 
     fun getActiveScheduleBlockedPackages(now: LocalDateTime = LocalDateTime.now()): Set<String> {
         val current = snapshot
         return resolveActiveScheduleBlockedPackages(
             schedules = current.schedules,
             now = now,
-            parsedByScheduleId = current.scheduleBlockedPackagesById
+            parsedByScheduleId = current.scheduleBlockedPackagesById,
+            monotonicActiveScheduleIds = activeMonotonicScheduleIds()
         )
     }
 
@@ -211,6 +233,7 @@ class BlockerEngineCoordinator private constructor(
         val currentLocks = snapshot.strictLocks
         if (currentLocks.isEmpty()) return emptyList()
         val resolvedBootCount = bootCount ?: DetoxTimerManager.getCurrentBootCount(appContext)
+        val isWallClockTrusted = DirectBootLockStore.isSystemWallClockTrusted(appContext, nowWallMs)
         val directBootById = DirectBootLockStore.loadAll(appContext).associateBy { it.lockId }
         val active = ArrayList<StrictLockStateEntity>(currentLocks.size)
         for (entity in currentLocks) {
@@ -223,7 +246,14 @@ class BlockerEngineCoordinator private constructor(
             } else {
                 entity.toDirectBootSnapshot()
             }
-            if (DirectBootLockMath.reconcile(candidateSnap, nowElapsedMs, nowWallMs, resolvedBootCount).isActive) {
+            if (DirectBootLockMath.reconcile(
+                    lock = candidateSnap,
+                    currentElapsedMs = nowElapsedMs,
+                    nowWallMs = nowWallMs,
+                    currentBootCount = resolvedBootCount,
+                    isWallClockTrusted = isWallClockTrusted
+                ).isActive
+            ) {
                 active.add(entity)
             }
         }
@@ -249,7 +279,22 @@ class BlockerEngineCoordinator private constructor(
         }
 
         val resolvedLocks = activeLocks ?: snapshotActiveStrictLocks()
-        if (resolvedLocks.any { it.blockSplitScreen || it.blockFloatingWindow }) return true
+        if (resolvedLocks.any {
+                it.sourceType == StrictLockRecoveryDecisionEngine.SOURCE_SCHEDULE ||
+                    it.blockSplitScreen ||
+                    it.blockFloatingWindow
+            }
+        ) {
+            return true
+        }
+        if (activeLocks == null && DirectBootLockStore.evaluateActiveLocks(appContext).any {
+                it.sourceType == StrictLockRecoveryDecisionEngine.SOURCE_SCHEDULE ||
+                    it.blockSplitScreen ||
+                    it.blockFloatingWindow
+            }
+        ) {
+            return true
+        }
 
         val now = LocalDateTime.now()
         return snapshot.schedules.any {
@@ -472,12 +517,16 @@ class BlockerEngineCoordinator private constructor(
         fun resolveActiveScheduleBlockedPackages(
             schedules: List<ScheduleEntity>,
             now: LocalDateTime = LocalDateTime.now(),
-            parsedByScheduleId: Map<Long, Set<String>> = emptyMap()
+            parsedByScheduleId: Map<Long, Set<String>> = emptyMap(),
+            monotonicActiveScheduleIds: Set<Long> = emptySet()
         ): Set<String> {
             if (schedules.isEmpty()) return emptySet()
             return buildSet {
                 for (schedule in schedules) {
-                    if (isScheduleWindowActiveNow(schedule, now)) {
+                    val activeByMonotonic = schedule.isEnabled &&
+                        schedule.isStrict &&
+                        schedule.id in monotonicActiveScheduleIds
+                    if (isScheduleWindowActiveNow(schedule, now) || activeByMonotonic) {
                         val pkgs = parsedByScheduleId[schedule.id]
                             ?: parseBlockedPackagesJson(schedule.blockedPackagesJson)
                         addAll(pkgs)

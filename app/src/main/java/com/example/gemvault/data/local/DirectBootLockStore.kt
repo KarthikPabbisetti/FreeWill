@@ -3,12 +3,15 @@ package com.example.gemvault.data.local
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import com.example.gemvault.DetoxTimerManager
 import com.example.gemvault.data.local.entity.StrictLockStateEntity
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import kotlin.math.abs
 
 data class DirectBootLockSnapshot(
     val lockId: String,
@@ -25,7 +28,8 @@ data class DirectBootLockSnapshot(
     val blockSplitScreen: Boolean = false,
     val blockFloatingWindow: Boolean = false,
     val uninstallProtected: Boolean = false,
-    val instanceId: String = ""
+    val instanceId: String = "",
+    val clockTampered: Boolean = false
 )
 
 data class ReconciledDirectBootLock(
@@ -46,11 +50,19 @@ object DirectBootLockMath {
      */
     const val MAX_REBOOT_WALL_CREDIT_MS = 6 * 3_600_000L
 
+    /**
+     * Maximum tolerated divergence between wall-clock delta and monotonic elapsed delta on a
+     * non-reboot reconcile before flagging the lock as clock-tampered (2 minutes). Allows small
+     * legitimate NTP adjustments while catching manual clock manipulation.
+     */
+    const val WALL_CLOCK_DRIFT_TOLERANCE_MS = 2 * 60_000L
+
     fun reconcile(
         lock: DirectBootLockSnapshot,
         currentElapsedMs: Long,
         nowWallMs: Long,
-        currentBootCount: Int
+        currentBootCount: Int,
+        isWallClockTrusted: Boolean = true
     ): ReconciledDirectBootLock {
         if (lock.durationMs <= 0L) {
             return ReconciledDirectBootLock(updated = null, remainingMs = 0L, isActive = false)
@@ -68,7 +80,11 @@ object DirectBootLockMath {
             } else {
                 0L
             }
-            val boundedWallCredit = rawWallDelta.coerceIn(0L, MAX_REBOOT_WALL_CREDIT_MS)
+            val boundedWallCredit = if (lock.clockTampered || !isWallClockTrusted) {
+                0L
+            } else {
+                rawWallDelta.coerceIn(0L, MAX_REBOOT_WALL_CREDIT_MS)
+            }
             val newAccumulated = (lock.accumulatedPreRebootMs + elapsedBeforeReboot + boundedWallCredit)
                 .coerceIn(0L, lock.durationMs)
             val remaining = (lock.durationMs - newAccumulated).coerceIn(0L, lock.durationMs)
@@ -76,13 +92,19 @@ object DirectBootLockMath {
                 ReconciledDirectBootLock(updated = null, remainingMs = 0L, isActive = false)
             } else {
                 val safeBootCount = if (currentBootCount >= 0) currentBootCount else lock.bootCountAtStart
+                val nextLastKnownWallMs = if (lock.clockTampered && lock.lastKnownWallMs > 0L) {
+                    lock.lastKnownWallMs + elapsedBeforeReboot
+                } else {
+                    nowWallMs
+                }
                 ReconciledDirectBootLock(
                     updated = lock.copy(
                         startElapsedRealtimeMs = currentElapsedMs,
                         lastKnownElapsedRealtimeMs = currentElapsedMs,
-                        lastKnownWallMs = nowWallMs,
+                        lastKnownWallMs = nextLastKnownWallMs,
                         bootCountAtStart = safeBootCount,
-                        accumulatedPreRebootMs = newAccumulated
+                        accumulatedPreRebootMs = newAccumulated,
+                        clockTampered = lock.clockTampered
                     ),
                     remainingMs = remaining,
                     isActive = true
@@ -97,10 +119,23 @@ object DirectBootLockMath {
             if (remaining <= 0L) {
                 ReconciledDirectBootLock(updated = null, remainingMs = 0L, isActive = false)
             } else {
+                val elapsedDelta = (currentElapsedMs - lock.lastKnownElapsedRealtimeMs).coerceAtLeast(0L)
+                val hasWallAnchor = lock.lastKnownWallMs > 0L
+                val wallDelta = if (hasWallAnchor) nowWallMs - lock.lastKnownWallMs else elapsedDelta
+                val wallMovedBackward = hasWallAnchor && nowWallMs < lock.lastKnownWallMs
+                val wallDiverged = hasWallAnchor &&
+                    abs(wallDelta - elapsedDelta) > WALL_CLOCK_DRIFT_TOLERANCE_MS
+                val nextClockTampered = lock.clockTampered || wallMovedBackward || wallDiverged
+                val nextLastKnownWallMs = if (nextClockTampered && hasWallAnchor) {
+                    lock.lastKnownWallMs + elapsedDelta
+                } else {
+                    nowWallMs
+                }
                 ReconciledDirectBootLock(
                     updated = lock.copy(
                         lastKnownElapsedRealtimeMs = currentElapsedMs,
-                        lastKnownWallMs = nowWallMs
+                        lastKnownWallMs = nextLastKnownWallMs,
+                        clockTampered = nextClockTampered
                     ),
                     remainingMs = remaining,
                     isActive = true
@@ -286,6 +321,7 @@ object DirectBootLockStore {
             } else {
                 ""
             }
+            val clockTampered = obj.optBooleanStrict("clockTampered", false)
 
             result.add(
                 DirectBootLockSnapshot(
@@ -303,7 +339,8 @@ object DirectBootLockStore {
                     blockSplitScreen = blockSplitScreen,
                     blockFloatingWindow = blockFloatingWindow,
                     uninstallProtected = uninstallProtected,
-                    instanceId = instanceId
+                    instanceId = instanceId,
+                    clockTampered = clockTampered
                 )
             )
         }
@@ -465,6 +502,7 @@ object DirectBootLockStore {
                     if (lock.instanceId.isNotBlank()) {
                         put("instanceId", lock.instanceId)
                     }
+                    put("clockTampered", lock.clockTampered)
                 }
             )
         }
@@ -534,11 +572,125 @@ object DirectBootLockStore {
         DetoxTimerManager.resetBootCountCacheForTest()
     }
 
+    /**
+     * Returns `true` when the system wall clock can be trusted for bounded offline reboot credit:
+     * automatic network time (`Settings.Global.AUTO_TIME == 1`) is enabled, or on API 33+
+     * `SystemClock.currentNetworkTimeClock()` succeeds and agrees with [nowWallMs] within drift tolerance.
+     */
+    fun isSystemWallClockTrusted(
+        context: Context,
+        nowWallMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val autoTime = runCatching {
+            Settings.Global.getInt(
+                context.contentResolver,
+                Settings.Global.AUTO_TIME,
+                1
+            )
+        }.getOrDefault(0)
+        if (autoTime == 1) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val networkClockMs = runCatching {
+                SystemClock.currentNetworkTimeClock().millis()
+            }.getOrNull()
+            if (networkClockMs != null &&
+                networkClockMs > 0L &&
+                abs(networkClockMs - nowWallMs) <= DirectBootLockMath.WALL_CLOCK_DRIFT_TOLERANCE_MS
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun appLimitLockId(packageName: String): String = "app_limit_$packageName"
+
+    fun upsertAppLimitStrictLock(
+        context: Context,
+        packageName: String,
+        durationMs: Long,
+        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
+        nowWallMs: Long = System.currentTimeMillis(),
+        bootCount: Int = DetoxTimerManager.getCurrentBootCount(context),
+        isWallClockTrusted: Boolean = isSystemWallClockTrusted(context, nowWallMs)
+    ) {
+        if (packageName.isBlank() || durationMs <= 0L) return
+        val lockId = appLimitLockId(packageName)
+        val existing = loadAll(context).firstOrNull {
+            it.lockId == lockId &&
+                it.sourceType == StrictLockRecoveryDecisionEngine.SOURCE_APP_LIMIT &&
+                it.sourceId == packageName
+        }
+        if (existing != null) {
+            val reconciled = DirectBootLockMath.reconcile(
+                lock = existing,
+                currentElapsedMs = nowElapsedMs,
+                nowWallMs = nowWallMs,
+                currentBootCount = bootCount,
+                isWallClockTrusted = isWallClockTrusted
+            )
+            if (reconciled.isActive && reconciled.updated != null) {
+                if (reconciled.updated != existing) {
+                    runCatching { upsertActiveAtomic(context, reconciled.updated) }
+                }
+                return
+            }
+        }
+        val safeWallMs = maxOf(nowWallMs, 1L)
+        val snapshot = DirectBootLockSnapshot(
+            lockId = lockId,
+            sourceType = StrictLockRecoveryDecisionEngine.SOURCE_APP_LIMIT,
+            sourceId = packageName,
+            startWallMs = safeWallMs,
+            startElapsedRealtimeMs = nowElapsedMs,
+            lastKnownElapsedRealtimeMs = nowElapsedMs,
+            lastKnownWallMs = safeWallMs,
+            durationMs = durationMs,
+            bootCountAtStart = bootCount,
+            accumulatedPreRebootMs = 0L,
+            hideHomeScreen = false,
+            blockSplitScreen = false,
+            blockFloatingWindow = false,
+            uninstallProtected = false,
+            instanceId = "app_limit-$packageName-$safeWallMs"
+        )
+        runCatching { upsertActiveAtomic(context, snapshot) }
+    }
+
+    fun isAppLimitStrictLockActive(
+        context: Context,
+        packageName: String,
+        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
+        nowWallMs: Long = System.currentTimeMillis(),
+        bootCount: Int = DetoxTimerManager.getCurrentBootCount(context),
+        isWallClockTrusted: Boolean = isSystemWallClockTrusted(context, nowWallMs)
+    ): Boolean {
+        if (packageName.isBlank()) return false
+        val lockId = appLimitLockId(packageName)
+        val existing = loadAll(context).firstOrNull {
+            it.lockId == lockId &&
+                it.sourceType == StrictLockRecoveryDecisionEngine.SOURCE_APP_LIMIT &&
+                it.sourceId == packageName
+        } ?: return false
+        val res = DirectBootLockMath.reconcile(
+            lock = existing,
+            currentElapsedMs = nowElapsedMs,
+            nowWallMs = nowWallMs,
+            currentBootCount = bootCount,
+            isWallClockTrusted = isWallClockTrusted
+        )
+        if (res.isActive && res.updated != null && res.updated.clockTampered != existing.clockTampered) {
+            runCatching { upsertActiveAtomic(context, res.updated) }
+        }
+        return res.isActive
+    }
+
     fun evaluateActiveLocks(
         context: Context,
         currentElapsedMs: Long = SystemClock.elapsedRealtime(),
         nowWallMs: Long = System.currentTimeMillis(),
-        currentBootCount: Int = DetoxTimerManager.getCurrentBootCount(context)
+        currentBootCount: Int = DetoxTimerManager.getCurrentBootCount(context),
+        isWallClockTrusted: Boolean = isSystemWallClockTrusted(context, nowWallMs)
     ): List<DirectBootLockSnapshot> = synchronized(storeLock) {
         val doc = when (val read = readDocumentUnlocked(prefs(context), allowCache = true)) {
             is DirectBootReadResult.Valid -> read.document
@@ -548,7 +700,13 @@ object DirectBootLockStore {
         val terminalKeys = doc.terminals.map { it.instance }.toSet()
         doc.active.mapNotNull { lock ->
             if (lock.instanceKey() in terminalKeys) return@mapNotNull null
-            val res = DirectBootLockMath.reconcile(lock, currentElapsedMs, nowWallMs, currentBootCount)
+            val res = DirectBootLockMath.reconcile(
+                lock = lock,
+                currentElapsedMs = currentElapsedMs,
+                nowWallMs = nowWallMs,
+                currentBootCount = currentBootCount,
+                isWallClockTrusted = isWallClockTrusted
+            )
             if (res.isActive) res.updated else null
         }
     }
@@ -557,7 +715,8 @@ object DirectBootLockStore {
         context: Context,
         currentElapsedMs: Long = SystemClock.elapsedRealtime(),
         nowWallMs: Long = System.currentTimeMillis(),
-        currentBootCount: Int = DetoxTimerManager.getCurrentBootCount(context)
+        currentBootCount: Int = DetoxTimerManager.getCurrentBootCount(context),
+        isWallClockTrusted: Boolean = isSystemWallClockTrusted(context, nowWallMs)
     ): List<DirectBootLockSnapshot> = synchronized(storeLock) {
         val p = prefs(context)
         val doc = when (val read = readDocumentUnlocked(p, allowCache = true)) {
@@ -572,7 +731,13 @@ object DirectBootLockStore {
         for (lock in doc.active) {
             val instance = lock.instanceKey()
             if (instance in terminalKeys) continue
-            val res = DirectBootLockMath.reconcile(lock, currentElapsedMs, nowWallMs, currentBootCount)
+            val res = DirectBootLockMath.reconcile(
+                lock = lock,
+                currentElapsedMs = currentElapsedMs,
+                nowWallMs = nowWallMs,
+                currentBootCount = currentBootCount,
+                isWallClockTrusted = isWallClockTrusted
+            )
             if (res.isActive && res.updated != null) {
                 active.add(res.updated)
             } else if (terminalKeys.add(instance)) {

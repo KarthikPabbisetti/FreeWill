@@ -5,6 +5,7 @@ import java.util.Locale
 enum class TamperMatchKind {
     NONE,
     SETTINGS_APP_INFO,
+    SETTINGS_DATE_TIME,
     DEVICE_ADMIN_DEACTIVATION,
     PACKAGE_INSTALLER_UNINSTALL
 }
@@ -77,6 +78,19 @@ object AntiTamperClassifier {
         "manage space",
         "deactivate",
         "device admin"
+    )
+
+    private val DATE_TIME_TAMPER_PHRASES = listOf(
+        "set time automatically",
+        "automatic date and time",
+        "automatic time zone",
+        "use network-provided time",
+        "use network-provided time zone",
+        "date and time",
+        "set time",
+        "set date",
+        "select time zone",
+        "change date and time"
     )
 
     private val DEVICE_ADMIN_DEACTIVATE_PHRASES = listOf(
@@ -295,6 +309,27 @@ object AntiTamperClassifier {
                     val candidate = AntiTamperDecision(
                         shouldBlock = true,
                         matchKind = TamperMatchKind.SETTINGS_APP_INFO,
+                        preferDialogDismiss = isDialog,
+                        shouldClickCancel = isDialog,
+                        matchedPackage = pkg
+                    )
+                    if (isDialog) {
+                        bestSettingsMatch = candidate
+                    } else if (bestSettingsMatch == null) {
+                        bestSettingsMatch = candidate
+                    }
+                }
+            }
+
+            // (d) Settings Date & Time / Timezone screens during active strict or uninstall-protected locks
+            if (isSettings) {
+                val hasDateTimeTamper = normalizedTexts.any { text ->
+                    DATE_TIME_TAMPER_PHRASES.any { text.contains(it) }
+                }
+                if (hasDateTimeTamper) {
+                    val candidate = AntiTamperDecision(
+                        shouldBlock = true,
+                        matchKind = TamperMatchKind.SETTINGS_DATE_TIME,
                         preferDialogDismiss = isDialog,
                         shouldClickCancel = isDialog,
                         matchedPackage = pkg

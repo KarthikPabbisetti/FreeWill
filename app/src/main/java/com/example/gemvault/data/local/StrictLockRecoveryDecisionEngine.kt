@@ -28,7 +28,8 @@ data class RecoveryInputs(
     val activeScheduleOwners: Set<Long> = emptySet(),
     val nowWallMs: Long,
     val nowElapsedRealtimeMs: Long,
-    val currentBootCount: Int
+    val currentBootCount: Int,
+    val isWallClockTrusted: Boolean = true
 )
 
 data class RecoveryPlan(
@@ -150,7 +151,8 @@ object StrictLockRecoveryDecisionEngine {
                 lock = deLock,
                 currentElapsedMs = inputs.nowElapsedRealtimeMs,
                 nowWallMs = inputs.nowWallMs,
-                currentBootCount = inputs.currentBootCount
+                currentBootCount = inputs.currentBootCount,
+                isWallClockTrusted = inputs.isWallClockTrusted
             )
             if (!reconciled.isActive || reconciled.updated == null) {
                 deTerminalsToRecord.add(
@@ -167,10 +169,11 @@ object StrictLockRecoveryDecisionEngine {
             val updatedSnap = reconciled.updated
             effectiveLocks.add(updatedSnap.toEntity())
 
-            // Persist rebased DE clock fields when reboot changed them.
+            // Persist rebased DE clock fields or newly flagged clock tampering.
             if (updatedSnap.startElapsedRealtimeMs != deLock.startElapsedRealtimeMs ||
                 updatedSnap.bootCountAtStart != deLock.bootCountAtStart ||
-                updatedSnap.accumulatedPreRebootMs != deLock.accumulatedPreRebootMs
+                updatedSnap.accumulatedPreRebootMs != deLock.accumulatedPreRebootMs ||
+                updatedSnap.clockTampered != deLock.clockTampered
             ) {
                 deLocksToUpsert.add(updatedSnap)
             }
@@ -291,7 +294,8 @@ object StrictLockRecoveryDecisionEngine {
                     lock = candidate,
                     currentElapsedMs = inputs.nowElapsedRealtimeMs,
                     nowWallMs = inputs.nowWallMs,
-                    currentBootCount = inputs.currentBootCount
+                    currentBootCount = inputs.currentBootCount,
+                    isWallClockTrusted = inputs.isWallClockTrusted
                 )
                 if (!reconciled.isActive || reconciled.updated == null) {
                     roomDeletesObserved.add(roomLock)
@@ -379,4 +383,5 @@ object StrictLockRecoveryDecisionEngine {
 
     const val SOURCE_FOCUS_SESSION = "FOCUS_SESSION"
     const val SOURCE_SCHEDULE = "SCHEDULE"
+    const val SOURCE_APP_LIMIT = "APP_LIMIT"
 }

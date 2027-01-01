@@ -209,13 +209,15 @@ class StrictLockRecoveryRepository internal constructor(
         ceUnlocked: Boolean = UserStorageAvailability.isCredentialStorageAvailable(appContext),
         currentElapsedMs: Long = SystemClock.elapsedRealtime(),
         nowWallMs: Long = System.currentTimeMillis(),
-        currentBootCount: Int = DetoxTimerManager.getCurrentBootCount(appContext)
+        currentBootCount: Int = DetoxTimerManager.getCurrentBootCount(appContext),
+        isWallClockTrusted: Boolean = DirectBootLockStore.isSystemWallClockTrusted(appContext, nowWallMs)
     ): RecoveryPlan = StrictLockMutationCoordinator.serialized {
         reconcileAllLocked(
             ceUnlocked = ceUnlocked,
             currentElapsedMs = currentElapsedMs,
             nowWallMs = nowWallMs,
-            currentBootCount = currentBootCount
+            currentBootCount = currentBootCount,
+            isWallClockTrusted = isWallClockTrusted
         )
     }
 
@@ -223,7 +225,8 @@ class StrictLockRecoveryRepository internal constructor(
         ceUnlocked: Boolean,
         currentElapsedMs: Long,
         nowWallMs: Long,
-        currentBootCount: Int
+        currentBootCount: Int,
+        isWallClockTrusted: Boolean = DirectBootLockStore.isSystemWallClockTrusted(appContext, nowWallMs)
     ): RecoveryPlan {
         val dePrefs = dePrefsProvider()
         val deRead = DirectBootLockStore.readDocument(dePrefs)
@@ -299,7 +302,8 @@ class StrictLockRecoveryRepository internal constructor(
                 activeScheduleOwners = activeScheduleOwners,
                 nowWallMs = nowWallMs,
                 nowElapsedRealtimeMs = currentElapsedMs,
-                currentBootCount = currentBootCount
+                currentBootCount = currentBootCount,
+                isWallClockTrusted = isWallClockTrusted
             )
         )
 

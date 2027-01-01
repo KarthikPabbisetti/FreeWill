@@ -136,7 +136,13 @@ class BootReconciliationWorker(
         if (!reinstalledPkg.isNullOrBlank()) {
             // Re-affirm package-keyed daily limit rule immediately upon reinstallation.
             val existingLimit = db.appLimitDao().getByPackage(reinstalledPkg)
-            if (existingLimit != null && existingLimit.strictLockedUntilMs > System.currentTimeMillis()) {
+            val monotonicActive = DirectBootLockStore.isAppLimitStrictLockActive(
+                context = applicationContext,
+                packageName = reinstalledPkg
+            )
+            if (existingLimit != null &&
+                (monotonicActive || existingLimit.strictLockedUntilMs > System.currentTimeMillis())
+            ) {
                 db.appLimitDao().setEnabled(reinstalledPkg, true)
             }
         }
