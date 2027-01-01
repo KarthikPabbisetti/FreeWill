@@ -20,24 +20,27 @@ object GemVaultPalette {
     val SegmentedPillText = Color(0xFF8EE065)
     val LeafGreen = Color(0xFF7ED957)
     val AuroraGreen = Color(0xFF8EE065)
-    val ForestTrackDark = Color(0xFF1B2B17)
+    val ForestTrackDark = Color(0xFF51704A)
 
     // Ultra Focus & Pale Sage Action Circle
     val UltraFocusGold = Color(0xFFFFE033)
     val PaleSageCircle = Color(0xFFE6F2E0)
 
-    // Status colors (shared across dark & light)
+    // Status colors (Dark)
     val DistractingOrange = Color(0xFFFF8C24)
     val ProductiveGreen = Color(0xFF22C55E)
-    val NeutralSlate = Color(0xFF64748B)
-    val StrictCrimson = Color(0xFFEF4444)
+    val NeutralSlate = Color(0xFF8A9BB0)
+    val StrictCrimson = Color(0xFFF45B5B)
     val WarningAmber = Color(0xFFF59E0B)
+    val FreezeAccentDark = Color(0xFF38BDF8)
 
-    // Text hierarchy (Dark)
+    // Text hierarchy & interactive boundaries (Dark)
     val TextPrimaryDark = Color(0xFFF4F7F3)
     val TextSecondaryDark = Color(0xFFA0ABA0)
-    val TextMutedDark = Color(0xFF6E776E)
+    val TextMutedDark = Color(0xFF899489)
     val TrackMutedDark = Color(0xFF262B26)
+    val ControlBorderDark = Color(0xFF6B756B)
+    val DragHandleDark = Color(0xFF737D73)
 
     // Light-mode parity surfaces
     val LightCanvas = Color(0xFFF6F8F5)
@@ -48,14 +51,24 @@ object GemVaultPalette {
     val LightBottomNav = Color(0xFFFFFFFF)
     val LightSegmentedFill = Color(0xFFD9EED0)
     val LightSegmentedText = Color(0xFF1E6114)
-    val LightLeafGreen = Color(0xFF2E8B22)
-    val LightAuroraGreen = Color(0xFF3DA62E)
-    val LightForestTrack = Color(0xFFDCE8D6)
+    val LightLeafGreen = Color(0xFF1D6A15)
+    val LightAuroraGreen = Color(0xFF227519)
+    val LightForestTrack = Color(0xFF647E5E)
     val LightPaleSageCircle = Color(0xFFDCECD5)
     val LightTextPrimary = Color(0xFF0D120D)
     val LightTextSecondary = Color(0xFF4D594D)
-    val LightTextMuted = Color(0xFF738073)
+    val LightTextMuted = Color(0xFF536153)
     val LightTrackMuted = Color(0xFFE5EAE3)
+    val LightControlBorder = Color(0xFF727E72)
+    val LightDragHandle = Color(0xFF6E7A6E)
+
+    // Status colors (Light)
+    val LightDistractingOrange = Color(0xFFA64400)
+    val LightProductiveGreen = Color(0xFF136C34)
+    val LightNeutralSlate = Color(0xFF465569)
+    val LightStrictCrimson = Color(0xFFB91C1C)
+    val LightWarningAmber = Color(0xFF8A4500)
+    val LightFreezeAccent = Color(0xFF036399)
 }
 
 @Immutable
@@ -86,7 +99,10 @@ data class GemVaultExtendedColors(
     val productiveGreen: Color = GemVaultPalette.ProductiveGreen,
     val neutralSlate: Color = GemVaultPalette.NeutralSlate,
     val strictCrimson: Color = GemVaultPalette.StrictCrimson,
-    val warningAmber: Color = GemVaultPalette.WarningAmber
+    val warningAmber: Color = GemVaultPalette.WarningAmber,
+    val freezeAccent: Color = GemVaultPalette.FreezeAccentDark,
+    val controlBorder: Color = GemVaultPalette.ControlBorderDark,
+    val dragHandle: Color = GemVaultPalette.DragHandleDark
 )
 
 enum class GemVaultAccentPreset(
@@ -122,8 +138,8 @@ enum class GemVaultAccentPreset(
         brightDark = Color(0xFF6EE7B7),
         glowTopDark = Color(0xFF0E241C),
         pillFillDark = Color(0xFF214536),
-        primaryLight = Color(0xFF15803D),
-        brightLight = Color(0xFF16A34A),
+        primaryLight = Color(0xFF0F6B31),
+        brightLight = Color(0xFF127336),
         glowTopLight = Color(0xFFDDF3E8),
         pillFillLight = Color(0xFFCDEEE0),
         pillTextLight = Color(0xFF14532D)
@@ -135,8 +151,8 @@ enum class GemVaultAccentPreset(
         brightDark = Color(0xFFFDE047),
         glowTopDark = Color(0xFF241F0D),
         pillFillDark = Color(0xFF473E1C),
-        primaryLight = Color(0xFFB45309),
-        brightLight = Color(0xFFD97706),
+        primaryLight = Color(0xFF92400E),
+        brightLight = Color(0xFF9A470A),
         glowTopLight = Color(0xFFFEF3C7),
         pillFillLight = Color(0xFFFDE68A),
         pillTextLight = Color(0xFF92400E)
@@ -148,8 +164,8 @@ enum class GemVaultAccentPreset(
         brightDark = Color(0xFF9DBBFF),
         glowTopDark = Color(0xFF121A2B),
         pillFillDark = Color(0xFF283757),
-        primaryLight = Color(0xFF2563EB),
-        brightLight = Color(0xFF3B82F6),
+        primaryLight = Color(0xFF1D4ED8),
+        brightLight = Color(0xFF2557D6),
         glowTopLight = Color(0xFFE0E7FF),
         pillFillLight = Color(0xFFC7D2FE),
         pillTextLight = Color(0xFF1E40AF)

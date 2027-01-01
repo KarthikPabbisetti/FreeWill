@@ -539,6 +539,14 @@ class ShortsBlockerService : AccessibilityService() {
             igState = DetoxTimerManager.TimerState(isActive = false, remainingMillis = 0L, justExpired = false)
         }
         val useWarmCoordinator = isUnlocked && coordinator.snapshot.isInitialized
+        val activeStrictLocksSnapshot = if (useWarmCoordinator) {
+            coordinator.snapshotActiveStrictLocks(
+                nowElapsedMs = currentElapsed,
+                bootCount = bootCount
+            )
+        } else {
+            null
+        }
 
         val isYtDetoxStrict = isUnlocked && ytState.isActive &&
             DetoxTimerManager.isStrictModeEnabled(storage, Platform.YOUTUBE) &&
@@ -556,18 +564,24 @@ class ShortsBlockerService : AccessibilityService() {
         } else {
             false
         }
-        val isAnyStrictMode = (if (useWarmCoordinator) coordinator.isStrictModeActive(ytState, igState, storage) else false) ||
-            directBootStrictActive || isYtDetoxStrict || isIgDetoxStrict
-        val isUninstallProtected = (if (useWarmCoordinator) coordinator.isUninstallProtectedNow(isYtDetoxStrict, isIgDetoxStrict) else false) ||
-            directBootUninstall
+        val isAnyStrictMode = (if (useWarmCoordinator) {
+            coordinator.isStrictModeActive(ytState, igState, storage, activeStrictLocksSnapshot)
+        } else {
+            false
+        }) || directBootStrictActive || isYtDetoxStrict || isIgDetoxStrict
+        val isUninstallProtected = (if (useWarmCoordinator) {
+            coordinator.isUninstallProtectedNow(isYtDetoxStrict, isIgDetoxStrict, activeStrictLocksSnapshot)
+        } else {
+            false
+        }) || directBootUninstall
         cachedStrictModeActive = isAnyStrictMode
         cachedUninstallProtectedActive = isUninstallProtected
         cachedDetoxStrictActive = isYtDetoxStrict || isIgDetoxStrict
         cachedDirectBootAntiTamperActive = directBootStrictActive || directBootUninstall
 
         // 0. Multi-window split-screen / floating-window guard
-        val blockSplit = coordinator.isSplitScreenBlockedNow()
-        val blockFloat = coordinator.isFloatingWindowBlockedNow()
+        val blockSplit = coordinator.isSplitScreenBlockedNow(activeStrictLocksSnapshot)
+        val blockFloat = coordinator.isFloatingWindowBlockedNow(activeStrictLocksSnapshot)
         if ((windowsChanged && isUnlocked) || blockSplit || blockFloat) {
             if (blockSplit || blockFloat) {
                 val ownPkg = applicationContext.packageName
@@ -673,7 +687,7 @@ class ShortsBlockerService : AccessibilityService() {
 
         // 2. Global Strict & Uninstall Defense (Package Installer + Settings App Info / A11y + Block Home Screen)
         val isHideHomeActive = if (useWarmCoordinator) {
-            coordinator.isHideHomeScreenActive()
+            coordinator.isHideHomeScreenActive(activeStrictLocksSnapshot)
         } else {
             DirectBootLockStore.isHideHomeScreenActiveInDirectBoot(this)
         }

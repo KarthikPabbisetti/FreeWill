@@ -196,7 +196,7 @@ fun StartFocusSheet(
                     .padding(top = 12.dp, bottom = 8.dp)
                     .size(width = 36.dp, height = 4.dp)
                     .clip(RoundedCornerShape(100.dp))
-                    .background(colors.textMuted.copy(alpha = 0.45f))
+                    .background(colors.dragHandle)
             )
         }
     ) {
@@ -311,7 +311,7 @@ fun StartFocusSheet(
                             ConfigRow(
                                 label = "Focus duration",
                                 value = formatMinutesVerbose(localLauncherState.pomodoroFocusMinutes),
-                                valueColor = GemVaultPalette.AuroraGreen,
+                                valueColor = colors.primaryAccentBright,
                                 showChevron = true,
                                 onClick = { activeDurationTarget = DurationPickerTarget.POMODORO_FOCUS }
                             )
@@ -319,7 +319,7 @@ fun StartFocusSheet(
                             ConfigRow(
                                 label = "Short break",
                                 value = formatMinutesVerbose(localLauncherState.pomodoroShortBreakMinutes),
-                                valueColor = GemVaultPalette.AuroraGreen,
+                                valueColor = colors.primaryAccentBright,
                                 showChevron = true,
                                 onClick = { activeDurationTarget = DurationPickerTarget.POMODORO_SHORT_BREAK }
                             )
@@ -327,7 +327,7 @@ fun StartFocusSheet(
                             ConfigRow(
                                 label = "Long break",
                                 value = formatMinutesVerbose(localLauncherState.pomodoroLongBreakMinutes),
-                                valueColor = GemVaultPalette.AuroraGreen,
+                                valueColor = colors.primaryAccentBright,
                                 showChevron = true,
                                 onClick = { activeDurationTarget = DurationPickerTarget.POMODORO_LONG_BREAK }
                             )
@@ -335,7 +335,7 @@ fun StartFocusSheet(
                             ConfigRow(
                                 label = "Rounds",
                                 value = formatRoundsLabel(localLauncherState.pomodoroTotalRounds),
-                                valueColor = GemVaultPalette.AuroraGreen,
+                                valueColor = colors.primaryAccentBright,
                                 showChevron = true,
                                 onClick = { showRoundsPicker = true }
                             )
@@ -893,7 +893,7 @@ private fun FocusDurationWheelSheet(
                     .padding(top = 12.dp, bottom = 8.dp)
                     .size(width = 36.dp, height = 4.dp)
                     .clip(RoundedCornerShape(100.dp))
-                    .background(colors.textMuted.copy(alpha = 0.45f))
+                    .background(colors.dragHandle)
             )
         }
     ) {
@@ -1090,8 +1090,8 @@ private fun FocusDurationWheelSheet(
                         suffix = { Text("mins", color = colors.textSecondary) },
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = GemVaultPalette.LeafGreen,
-                            unfocusedBorderColor = colors.cardBorder,
+                            focusedBorderColor = colors.primaryAccent,
+                            unfocusedBorderColor = colors.controlBorder,
                             focusedTextColor = colors.textPrimary,
                             unfocusedTextColor = colors.textPrimary
                         ),
@@ -1132,7 +1132,7 @@ private fun FocusDurationWheelSheet(
                 ) {
                     Text(
                         text = "Apply",
-                        color = if (parsedValid) GemVaultPalette.AuroraGreen else colors.textMuted,
+                        color = if (parsedValid) colors.primaryAccentBright else colors.textMuted,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -1252,7 +1252,7 @@ private fun WheelPickerColumn(
                         fontWeight = if (isCenter) FontWeight.Bold else FontWeight.Medium
                     ),
                     color = if (isCenter) {
-                        Color.White
+                        colors.textPrimary
                     } else {
                         colors.textSecondary.copy(alpha = textAlpha)
                     },
@@ -1269,7 +1269,7 @@ private fun WheelPickerColumn(
                             text = unitLabel,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
+                            color = colors.textPrimary,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -1304,7 +1304,7 @@ private fun BreakConfigSheet(
                     .padding(top = 12.dp, bottom = 8.dp)
                     .size(width = 36.dp, height = 4.dp)
                     .clip(RoundedCornerShape(100.dp))
-                    .background(colors.textMuted.copy(alpha = 0.45f))
+                    .background(colors.dragHandle)
             )
         }
     ) {
@@ -1468,7 +1468,7 @@ private fun RoundsStepperSheet(
                     .padding(top = 12.dp, bottom = 8.dp)
                     .size(width = 36.dp, height = 4.dp)
                     .clip(RoundedCornerShape(100.dp))
-                    .background(colors.textMuted.copy(alpha = 0.45f))
+                    .background(colors.dragHandle)
             )
         }
     ) {
@@ -1510,16 +1510,16 @@ private fun RoundsStepperSheet(
                 Text(
                     text = formatRoundsLabel(count),
                     style = GemVaultNumericStyles.CardStat,
-                    color = GemVaultPalette.AuroraGreen
+                    color = colors.primaryAccentBright
                 )
                 Surface(
                     onClick = { count = (count + 1).coerceAtMost(12) },
                     shape = CircleShape,
-                    color = GemVaultPalette.SegmentedPillFill,
+                    color = colors.segmentedSelectedFill,
                     modifier = Modifier.size(48.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Increase", tint = GemVaultPalette.AuroraGreen)
+                        Icon(Icons.Rounded.Add, contentDescription = "Increase", tint = colors.segmentedSelectedText)
                     }
                 }
             }

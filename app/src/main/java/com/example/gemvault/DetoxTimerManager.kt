@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.provider.Settings
 import androidx.core.content.edit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Manages detox timer state, boot-safe elapsed time reconciliation, and strict-mode queries
@@ -134,9 +135,31 @@ object DetoxTimerManager {
         }
     }
 
+    @Volatile
+    private var cachedBootCount: Int = -1
+
+    internal val bootCountQueryCountForTest = AtomicInteger(0)
+
+    @Volatile
+    internal var bootCountReaderForTest: ((Context) -> Int)? = null
+
+    internal fun resetBootCountCacheForTest() {
+        cachedBootCount = -1
+        bootCountQueryCountForTest.set(0)
+        bootCountReaderForTest = null
+    }
+
     fun getCurrentBootCount(context: Context): Int {
+        val cached = cachedBootCount
+        if (cached >= 0) return cached
         return try {
-            Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+            bootCountQueryCountForTest.incrementAndGet()
+            val resolved = bootCountReaderForTest?.invoke(context)
+                ?: Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+            if (resolved >= 0) {
+                cachedBootCount = resolved
+            }
+            resolved
         } catch (_: SecurityException) {
             -1
         }

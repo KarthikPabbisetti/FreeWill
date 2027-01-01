@@ -223,7 +223,7 @@ fun SelectAppsToBlockSheet(
                     .padding(top = 12.dp, bottom = 6.dp)
                     .size(width = 36.dp, height = 4.dp)
                     .clip(RoundedCornerShape(100.dp))
-                    .background(colors.textMuted.copy(alpha = 0.45f))
+                    .background(colors.dragHandle)
             )
         }
     ) {
@@ -299,7 +299,7 @@ fun SelectAppsToBlockSheet(
                     focusedContainerColor = colors.cardSurface,
                     unfocusedContainerColor = colors.cardSurface,
                     focusedBorderColor = colors.primaryAccent.copy(alpha = 0.65f),
-                    unfocusedBorderColor = colors.cardBorder,
+                    unfocusedBorderColor = colors.controlBorder,
                     focusedTextColor = colors.textPrimary,
                     unfocusedTextColor = colors.textPrimary
                 )

@@ -160,6 +160,20 @@ object DirectBootLockStore {
     const val METADATA_VERSION = 1
 
     private val storeLock = Any()
+    private var cachedDefaultPrefs: SharedPreferences? = null
+    private var cachedReadResult: DirectBootReadResult? = null
+
+    internal var parseCountForTest: Int = 0
+        private set
+
+    internal fun resetParseCountForTest() = synchronized(storeLock) {
+        parseCountForTest = 0
+    }
+
+    internal fun invalidateCacheForTest() = synchronized(storeLock) {
+        cachedDefaultPrefs = null
+        cachedReadResult = null
+    }
 
     internal fun prefs(context: Context): SharedPreferences {
         val deContext = context.applicationContext.createDeviceProtectedStorageContext()
@@ -167,14 +181,42 @@ object DirectBootLockStore {
     }
 
     fun readDocument(context: Context): DirectBootReadResult = synchronized(storeLock) {
-        readDocumentUnlocked(prefs(context))
+        readDocumentUnlocked(prefs(context), allowCache = true)
     }
 
     internal fun readDocument(prefs: SharedPreferences): DirectBootReadResult = synchronized(storeLock) {
-        readDocumentUnlocked(prefs)
+        readDocumentUnlocked(prefs, allowCache = false)
     }
 
-    private fun readDocumentUnlocked(prefs: SharedPreferences): DirectBootReadResult {
+    private fun readDocumentUnlocked(
+        prefs: SharedPreferences,
+        allowCache: Boolean
+    ): DirectBootReadResult {
+        if (allowCache && cachedDefaultPrefs === prefs) {
+            cachedReadResult?.let { return it }
+        }
+
+        parseCountForTest++
+        val result = parseDocumentFromPrefsUnlocked(prefs)
+        if (allowCache) {
+            when (result) {
+                is DirectBootReadResult.Valid,
+                DirectBootReadResult.Missing -> {
+                    cachedDefaultPrefs = prefs
+                    cachedReadResult = result
+                }
+                is DirectBootReadResult.Corrupt,
+                is DirectBootReadResult.UnsupportedVersion -> {
+                    if (cachedDefaultPrefs === prefs) {
+                        cachedReadResult = null
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun parseDocumentFromPrefsUnlocked(prefs: SharedPreferences): DirectBootReadResult {
         val all = try {
             prefs.all
         } catch (e: RuntimeException) {
@@ -422,7 +464,7 @@ object DirectBootLockStore {
     }
 
     private fun requireMutableDocumentUnlocked(prefs: SharedPreferences): DirectBootLockDocument {
-        return when (val read = readDocumentUnlocked(prefs)) {
+        return when (val read = readDocumentUnlocked(prefs, allowCache = false)) {
             DirectBootReadResult.Missing -> DirectBootLockDocument(0L, emptyList(), emptyList())
             is DirectBootReadResult.Valid -> read.document
             is DirectBootReadResult.Corrupt ->
@@ -487,6 +529,8 @@ object DirectBootLockStore {
             .putInt(KEY_METADATA_VERSION, METADATA_VERSION)
             .putLong(KEY_DOCUMENT_REVISION, revision)
             .commit()
+        cachedDefaultPrefs = null
+        cachedReadResult = null
         if (!ok) {
             throw LockPersistenceException("Direct Boot lock document commit failed")
         }
@@ -522,6 +566,10 @@ object DirectBootLockStore {
     @SuppressLint("ApplySharedPref")
     internal fun clearForTest(context: Context) = synchronized(storeLock) {
         prefs(context).edit().clear().commit()
+        cachedDefaultPrefs = null
+        cachedReadResult = null
+        parseCountForTest = 0
+        DetoxTimerManager.resetBootCountCacheForTest()
     }
 
     /**
@@ -644,7 +692,7 @@ object DirectBootLockStore {
         currentBootCount: Int = DetoxTimerManager.getCurrentBootCount(context),
         isWallClockTrusted: Boolean = isSystemWallClockTrusted(context, nowWallMs)
     ): List<DirectBootLockSnapshot> = synchronized(storeLock) {
-        val doc = when (val read = readDocumentUnlocked(prefs(context))) {
+        val doc = when (val read = readDocumentUnlocked(prefs(context), allowCache = true)) {
             is DirectBootReadResult.Valid -> read.document
             else -> return@synchronized emptyList()
         }
@@ -671,7 +719,7 @@ object DirectBootLockStore {
         isWallClockTrusted: Boolean = isSystemWallClockTrusted(context, nowWallMs)
     ): List<DirectBootLockSnapshot> = synchronized(storeLock) {
         val p = prefs(context)
-        val doc = when (val read = readDocumentUnlocked(p)) {
+        val doc = when (val read = readDocumentUnlocked(p, allowCache = true)) {
             is DirectBootReadResult.Valid -> read.document
             else -> return@synchronized emptyList()
         }
@@ -716,7 +764,7 @@ object DirectBootLockStore {
         evaluateActiveLocks(context).any { it.uninstallProtected }
 
     fun loadAll(context: Context): List<DirectBootLockSnapshot> = synchronized(storeLock) {
-        val doc = when (val read = readDocumentUnlocked(prefs(context))) {
+        val doc = when (val read = readDocumentUnlocked(prefs(context), allowCache = true)) {
             is DirectBootReadResult.Valid -> read.document
             else -> return@synchronized emptyList()
         }

@@ -131,8 +131,6 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val LeafDayGreen = Color(0xFF7ED957)
-
 private data class SuggestedSchedulePreset(
     val title: String,
     val emoji: String,
@@ -752,7 +750,7 @@ private fun ProgressHeaderPill(onClick: () -> Unit) {
             Icon(
                 imageVector = Icons.Rounded.LocalFireDepartment,
                 contentDescription = null,
-                tint = GemVaultPalette.DistractingOrange,
+                tint = colors.distractingOrange,
                 modifier = Modifier.size(16.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
@@ -1448,13 +1446,13 @@ private fun ScheduleEditorDialog(
                                     modifier = Modifier.size(38.dp),
                                     shape = CircleShape,
                                     color = if (active) {
-                                        LeafDayGreen.copy(alpha = 0.20f)
+                                        colors.segmentedSelectedFill
                                     } else {
                                         colors.elevatedSheet
                                     },
                                     border = BorderStroke(
                                         1.dp,
-                                        if (active) LeafDayGreen.copy(alpha = 0.55f) else colors.cardBorder
+                                        if (active) colors.primaryAccent.copy(alpha = 0.55f) else colors.cardBorder
                                     )
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
@@ -1462,7 +1460,7 @@ private fun ScheduleEditorDialog(
                                             text = letter,
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (active) LeafDayGreen else colors.textMuted,
+                                            color = if (active) colors.segmentedSelectedText else colors.textMuted,
                                             maxLines = 1,
                                             softWrap = false
                                         )
@@ -1641,7 +1639,7 @@ private fun ScheduleEditorDialog(
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = colors.primaryAccent,
-                            unfocusedBorderColor = colors.cardBorder,
+                            unfocusedBorderColor = colors.controlBorder,
                             focusedTextColor = colors.textPrimary,
                             unfocusedTextColor = colors.textPrimary
                         )
@@ -1728,7 +1726,7 @@ private fun ScheduleEditorDialog(
                         state = timeState,
                         colors = TimePickerDefaults.colors(
                             clockDialColor = colors.cardSurface,
-                            selectorColor = LeafDayGreen,
+                            selectorColor = colors.primaryAccent,
                             containerColor = colors.elevatedSheet,
                             periodSelectorBorderColor = colors.cardBorder,
                             periodSelectorSelectedContainerColor = colors.segmentedSelectedFill,
