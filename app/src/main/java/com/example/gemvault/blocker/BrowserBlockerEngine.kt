@@ -262,45 +262,47 @@ object BrowserBlockerEngine {
     fun normalizeUrlOrDomain(raw: String): ParsedBrowserUrl? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
-        val lower = trimmed.lowercase(Locale.ROOT)
+        val lowerTrimmed = trimmed.lowercase(Locale.ROOT)
 
-        if (EXEMPT_INTERNAL_PREFIXES.any { lower.startsWith(it) }) {
+        if (EXEMPT_INTERNAL_PREFIXES.any { lowerTrimmed.startsWith(it) }) {
             return null
         }
 
-        // Ignore plain multi-word search box input while typing unless it has an explicit scheme.
-        if (lower.any { it.isWhitespace() } &&
-            !lower.startsWith("http://") &&
-            !lower.startsWith("https://")
-        ) {
-            return null
-        }
+        val normalizedInput = trimmed.replace('\\', '/')
+        val lower = normalizedInput.lowercase(Locale.ROOT)
+        val hasExplicitScheme = lower.startsWith("http://") || lower.startsWith("https://")
 
-        val withScheme = if (lower.startsWith("http://") || lower.startsWith("https://")) {
-            trimmed
-        } else {
-            if (!lower.contains('.') && !lower.startsWith("localhost")) {
+        // Ignore plain multi-word search box input while typing unless the prefix before
+        // whitespace is already a valid host or host/path prefix.
+        val firstWhitespaceIdx = normalizedInput.indexOfFirst { it.isWhitespace() }
+        if (!hasExplicitScheme && firstWhitespaceIdx >= 0) {
+            val prefixBeforeWhitespace = normalizedInput.substring(0, firstWhitespaceIdx)
+            val prefixHost = stripPortAndValidateHost(parseHostFallback("https://$prefixBeforeWhitespace"))
+            if (prefixHost.isEmpty()) {
                 return null
             }
-            "https://$trimmed"
         }
 
-        val uri = runCatching { URI.create(withScheme) }.getOrNull()
-        val parsedHost = decodeUnreservedPercentEncoding(
-            uri?.host?.takeIf { it.isNotBlank() } ?: parseHostFallback(withScheme)
-        )
-            .lowercase(Locale.ROOT)
-            .substringBefore(':')
-            .removePrefix("www.")
-            .trim()
-            .trimEnd('.')
+        val withScheme = if (hasExplicitScheme) {
+            normalizedInput
+        } else {
+            if (!lower.contains('.') && !lower.startsWith("localhost") && !lower.startsWith("[")) {
+                return null
+            }
+            "https://$normalizedInput"
+        }
 
+        val uriInput = encodeWhitespace(withScheme)
+        val uri = runCatching { URI.create(uriInput) }.getOrNull()
+        val rawHost = uri?.host?.takeIf { it.isNotBlank() } ?: parseHostFallback(uriInput)
+        val parsedHost = stripPortAndValidateHost(rawHost)
         if (parsedHost.isEmpty()) return null
-        if (!parsedHost.contains('.') && parsedHost != "localhost") return null
 
-        val path = decodeUnreservedPercentEncoding(uri?.rawPath ?: parsePathFallback(withScheme))
-            .lowercase(Locale.ROOT)
-        val query = decodeUnreservedPercentEncoding(uri?.rawQuery ?: parseQueryFallback(withScheme))
+        val path = normalizeUrlPath(
+            decodeUnreservedPercentEncoding(uri?.rawPath ?: parsePathFallback(uriInput))
+                .lowercase(Locale.ROOT)
+        )
+        val query = decodeUnreservedPercentEncoding(uri?.rawQuery ?: parseQueryFallback(uriInput))
             .lowercase(Locale.ROOT)
 
         return ParsedBrowserUrl(
@@ -459,7 +461,11 @@ object BrowserBlockerEngine {
         val slashIdx = cleanedDomainOrPath.indexOf('/')
         val patternHost = (if (slashIdx >= 0) cleanedDomainOrPath.substring(0, slashIdx) else cleanedDomainOrPath)
             .trimEnd('.')
-        val patternPath = if (slashIdx >= 0) cleanedDomainOrPath.substring(slashIdx) else ""
+        val patternPath = if (slashIdx >= 0) {
+            normalizeUrlPath(cleanedDomainOrPath.substring(slashIdx))
+        } else {
+            ""
+        }
 
         val hostMatches = parsed.host == patternHost ||
             parsed.host.endsWith(".$patternHost") ||
@@ -527,17 +533,109 @@ object BrowserBlockerEngine {
         return decoded.toString()
     }
 
-    private fun parseHostFallback(urlWithScheme: String): String {
+    internal fun normalizeUrlPath(rawPath: String): String {
+        if (rawPath.isEmpty()) return ""
+        val normalizedSlashes = rawPath.replace('\\', '/')
+        val hasLeadingSlash = normalizedSlashes.startsWith('/')
+        val segments = ArrayDeque<String>()
+        for (segment in normalizedSlashes.split('/')) {
+            when (segment) {
+                "", "." -> Unit
+                ".." -> if (segments.isNotEmpty()) segments.removeLast()
+                else -> segments.addLast(segment)
+            }
+        }
+        if (segments.isEmpty()) {
+            return if (hasLeadingSlash) "/" else ""
+        }
+        val joined = segments.joinToString("/")
+        return if (hasLeadingSlash) "/$joined" else joined
+    }
+
+    private fun encodeWhitespace(value: String): String {
+        if (value.none { it.isWhitespace() }) return value
+        val encoded = StringBuilder(value.length + 8)
+        for (ch in value) {
+            when {
+                ch == ' ' -> encoded.append("%20")
+                ch.isWhitespace() -> {
+                    val bytes = ch.toString().toByteArray(Charsets.UTF_8)
+                    for (b in bytes) {
+                        encoded.append('%')
+                        encoded.append(((b.toInt() ushr 4) and 0xF).toString(16).uppercase(Locale.ROOT))
+                        encoded.append((b.toInt() and 0xF).toString(16).uppercase(Locale.ROOT))
+                    }
+                }
+                else -> encoded.append(ch)
+            }
+        }
+        return encoded.toString()
+    }
+
+    private fun stripPortAndValidateHost(rawHostPort: String): String {
+        val decoded = decodeUnreservedPercentEncoding(rawHostPort)
+            .trim()
+            .lowercase(Locale.ROOT)
+        if (decoded.isEmpty()) return ""
+
+        if (decoded.startsWith('[')) {
+            val closeIdx = decoded.indexOf(']')
+            if (closeIdx <= 1) return ""
+            val afterBracket = decoded.substring(closeIdx + 1)
+            if (afterBracket.isNotEmpty()) {
+                if (!afterBracket.startsWith(':')) return ""
+                val port = afterBracket.substring(1)
+                if (port.isNotEmpty() && !port.all { it in '0'..'9' }) return ""
+            }
+            val ipv6Host = decoded.substring(0, closeIdx + 1)
+            val inner = ipv6Host.substring(1, ipv6Host.length - 1)
+            val isValidIpv6 = inner.contains(':') && inner.all {
+                it in '0'..'9' || it in 'a'..'f' || it == ':' || it == '.'
+            }
+            return if (isValidIpv6) ipv6Host else ""
+        }
+
+        val colonIdx = decoded.indexOf(':')
+        val hostOnly = if (colonIdx >= 0) {
+            val port = decoded.substring(colonIdx + 1)
+            if (port.isNotEmpty() && !port.all { it in '0'..'9' }) return ""
+            decoded.substring(0, colonIdx)
+        } else {
+            decoded
+        }
+
+        val cleaned = hostOnly
+            .removePrefix("www.")
+            .trimEnd('.')
+        if (cleaned.isEmpty()) return ""
+        if (cleaned.startsWith('.') || cleaned.contains("..")) return ""
+        if (!cleaned.all { it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '.' }) {
+            return ""
+        }
+        if (!cleaned.contains('.') && cleaned != "localhost") return ""
+        return cleaned
+    }
+
+    internal fun parseHostFallback(urlWithScheme: String): String {
         val afterScheme = urlWithScheme.substringAfter("://", urlWithScheme)
-        val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
-        return authority.substringAfter('@')
+        val authorityEnd = afterScheme.indexOfFirst {
+            it == '/' || it == '\\' || it == '?' || it == '#'
+        }
+        val authority = if (authorityEnd >= 0) {
+            afterScheme.substring(0, authorityEnd)
+        } else {
+            afterScheme
+        }
+        return stripPortAndValidateHost(authority.substringAfterLast('@'))
     }
 
     private fun parsePathFallback(urlWithScheme: String): String {
         val afterScheme = urlWithScheme.substringAfter("://", urlWithScheme)
-        val slashIdx = afterScheme.indexOf('/')
-        if (slashIdx < 0) return ""
-        return afterScheme.substring(slashIdx).substringBefore('?').substringBefore('#')
+        val pathStart = afterScheme.indexOfFirst { it == '/' || it == '\\' }
+        if (pathStart < 0) return ""
+        val queryOrFrag = afterScheme.indexOfFirst { it == '?' || it == '#' }
+        if (queryOrFrag in 0 until pathStart) return ""
+        return afterScheme.substring(pathStart).substringBefore('?').substringBefore('#')
     }
 
     private fun parseQueryFallback(urlWithScheme: String): String {
