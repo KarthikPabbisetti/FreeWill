@@ -2,9 +2,13 @@ package com.example.gemvault
 
 import android.content.Context
 import android.os.Looper
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
 import android.widget.Button
 import android.widget.LinearLayout
-import android.view.ViewGroup
+import java.time.Duration
 import androidx.test.core.app.ApplicationProvider
 import com.example.gemvault.blocker.AppWindowInfo
 import com.example.gemvault.blocker.BlockerEngineCoordinator
@@ -153,6 +157,219 @@ class PipAndStrictUltraFocusTest {
         )
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertNotSame(firstView, TransientShieldOverlay.currentViewForTest())
+    }
+
+    @Test
+    fun transientShieldOverlay_scalesTimeoutViaAccessibilityManager_andDoesNotReclampAbove10Seconds() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+        val shadowAm = Shadows.shadowOf(am)
+
+        // Default non-accessibility user preserves 2,000 ms timeout
+        shadowAm.setEnabled(false)
+        shadowAm.setTouchExplorationEnabled(false)
+        assertEquals(
+            2_000L,
+            TransientShieldOverlay.resolveEffectiveTimeoutMs(
+                context = context,
+                baseDurationMs = 2_000L,
+                isInteractive = false
+            )
+        )
+        assertEquals(
+            2_000L,
+            TransientShieldOverlay.resolveEffectiveTimeoutMs(
+                context = context,
+                baseDurationMs = 2_000L,
+                isInteractive = true
+            )
+        )
+
+        // API 29+: AccessibilityManager recommended timeout > 10,000 ms must not be re-clamped
+        shadowAm.setEnabled(true)
+        shadowAm.setInteractiveUiTimeout(30_000)
+        shadowAm.setNonInteractiveUiTimeout(15_000)
+        assertEquals(
+            30_000L,
+            TransientShieldOverlay.resolveEffectiveTimeoutMs(
+                context = context,
+                baseDurationMs = 2_000L,
+                isInteractive = true
+            )
+        )
+        assertEquals(
+            15_000L,
+            TransientShieldOverlay.resolveEffectiveTimeoutMs(
+                context = context,
+                baseDurationMs = 2_000L,
+                isInteractive = false
+            )
+        )
+    }
+
+    @Test
+    fun transientShieldOverlay_disablesAutoDismissOnInteractiveShieldsDuringTouchExploration() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        ShadowSettings.setCanDrawOverlays(true)
+        val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+        val shadowAm = Shadows.shadowOf(am)
+        shadowAm.setEnabled(true)
+        shadowAm.setTouchExplorationEnabled(true)
+
+        assertNull(
+            TransientShieldOverlay.resolveEffectiveTimeoutMs(
+                context = context,
+                baseDurationMs = 2_000L,
+                isInteractive = true
+            )
+        )
+
+        var autoDismissed = false
+        TransientShieldOverlay.showFullScreenShield(
+            context = context,
+            title = "YouTube blocked",
+            subtitle = "YouTube cannot be used in PiP during focus",
+            durationMs = 2_000L,
+            shieldKey = "a11y:interactive:pip",
+            actionLabel = "Close & Return to Focus",
+            onAction = {},
+            onAutoDismiss = { autoDismissed = true }
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(TransientShieldOverlay.isShowingFor("a11y:interactive:pip"))
+
+        // Advance well beyond default and extended timeouts: must still be showing
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(60))
+        assertTrue(TransientShieldOverlay.isShowingFor("a11y:interactive:pip"))
+        assertFalse(autoDismissed)
+    }
+
+    @Test
+    fun transientShieldOverlay_api28FallbackExtendsTimeoutForTouchExploration_andDisablesInteractiveAutoDismiss() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+        val shadowAm = Shadows.shadowOf(am)
+
+        // Non-accessibility user on API 28 keeps 2,000 ms
+        shadowAm.setEnabled(false)
+        shadowAm.setTouchExplorationEnabled(false)
+        assertEquals(
+            2_000L,
+            TransientShieldOverlay.resolveEffectiveTimeoutMs(
+                context = context,
+                baseDurationMs = 2_000L,
+                isInteractive = false,
+                sdkInt = 28
+            )
+        )
+
+        // Touch exploration on API 28 extends non-interactive timeout and disables interactive auto-dismiss
+        shadowAm.setEnabled(true)
+        shadowAm.setTouchExplorationEnabled(true)
+        val nonInteractiveTimeout = TransientShieldOverlay.resolveEffectiveTimeoutMs(
+            context = context,
+            baseDurationMs = 2_000L,
+            isInteractive = false,
+            sdkInt = 28
+        )
+        assertNotNull(nonInteractiveTimeout)
+        assertTrue(nonInteractiveTimeout!! >= 15_000L)
+
+        assertNull(
+            TransientShieldOverlay.resolveEffectiveTimeoutMs(
+                context = context,
+                baseDurationMs = 2_000L,
+                isInteractive = true,
+                sdkInt = 28
+            )
+        )
+    }
+
+    @Test
+    fun transientShieldOverlay_manualDismissButtonAndEscapeBackKeys_workOnInteractiveShieldOnly() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        ShadowSettings.setCanDrawOverlays(true)
+        val minTargetPx = (48 * context.resources.displayMetrics.density).toInt()
+
+        var actionInvoked = false
+        TransientShieldOverlay.showFullScreenShield(
+            context = context,
+            title = "YouTube blocked",
+            subtitle = "YouTube cannot be used in PiP during focus",
+            durationMs = 4_000L,
+            shieldKey = "a11y:manual:dismiss",
+            actionLabel = "Close & Return to Focus",
+            onAction = { actionInvoked = true }
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        val interactiveRoot = TransientShieldOverlay.currentViewForTest() as ViewGroup
+        val buttons = findAllButtons(interactiveRoot)
+        assertEquals(2, buttons.size)
+        assertEquals("Close & Return to Focus", buttons[0].text.toString())
+        assertEquals("Dismiss", buttons[1].text.toString())
+        assertTrue(buttons[0].minimumHeight >= minTargetPx)
+        assertTrue(buttons[1].minimumHeight >= minTargetPx)
+
+        // Clicking secondary Dismiss button dismisses overlay without invoking primary action
+        buttons[1].performClick()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(TransientShieldOverlay.isShowing())
+        assertFalse(actionInvoked)
+
+        // KEYCODE_ESCAPE dismisses interactive shield
+        TransientShieldOverlay.showFullScreenShield(
+            context = context,
+            title = "YouTube blocked",
+            subtitle = "YouTube cannot be used in PiP during focus",
+            durationMs = 4_000L,
+            shieldKey = "a11y:escape:dismiss",
+            actionLabel = "Close & Return to Focus",
+            onAction = { actionInvoked = true }
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val escapeRoot = TransientShieldOverlay.currentViewForTest()!!
+        assertTrue(escapeRoot.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE)))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(TransientShieldOverlay.isShowing())
+        assertFalse(actionInvoked)
+
+        // KEYCODE_BACK dismisses interactive shield
+        TransientShieldOverlay.showFullScreenShield(
+            context = context,
+            title = "YouTube blocked",
+            subtitle = "YouTube cannot be used in PiP during focus",
+            durationMs = 4_000L,
+            shieldKey = "a11y:back:dismiss",
+            actionLabel = "Close & Return to Focus",
+            onAction = { actionInvoked = true }
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val backRoot = TransientShieldOverlay.currentViewForTest()!!
+        assertTrue(backRoot.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(TransientShieldOverlay.isShowing())
+
+        // Non-interactive anti-tamper shield MUST keep blocking Back, Escape, and touches
+        TransientShieldOverlay.showFullScreenShield(
+            context = context,
+            title = "Uninstall protection active",
+            subtitle = "Returning you safely to focus",
+            durationMs = 4_000L,
+            shieldKey = "anti_tamper:test"
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val antiTamperRoot = TransientShieldOverlay.currentViewForTest() as ViewGroup
+        assertTrue(findAllButtons(antiTamperRoot).isEmpty())
+        assertTrue(antiTamperRoot.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)))
+        assertTrue(antiTamperRoot.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)))
+        assertTrue(antiTamperRoot.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE)))
+        assertTrue(antiTamperRoot.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE)))
+        val touchEvent = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 100f, 100f, 0)
+        assertTrue(antiTamperRoot.dispatchTouchEvent(touchEvent))
+        touchEvent.recycle()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(TransientShieldOverlay.isShowingFor("anti_tamper:test"))
     }
 
     @Test
@@ -479,5 +696,18 @@ class PipAndStrictUltraFocusTest {
             }
         }
         return null
+    }
+
+    private fun findAllButtons(root: ViewGroup): List<Button> {
+        val result = mutableListOf<Button>()
+        for (i in 0 until root.childCount) {
+            val child = root.getChildAt(i)
+            if (child is Button) {
+                result += child
+            } else if (child is ViewGroup) {
+                result += findAllButtons(child)
+            }
+        }
+        return result
     }
 }

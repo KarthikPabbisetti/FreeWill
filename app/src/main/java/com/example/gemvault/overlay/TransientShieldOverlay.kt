@@ -23,6 +23,7 @@ import android.view.ViewOutlineProvider
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.widget.Button
@@ -63,6 +64,7 @@ object TransientShieldOverlay {
     private const val ENTRANCE_DURATION_MS = 140L
     private const val PROGRESS_CYCLE_MS = 1_000L
     private const val CARD_MAX_WIDTH_DP = 360
+    private const val PRE_Q_TOUCH_EXPLORATION_MIN_TIMEOUT_MS = 15_000L
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -105,6 +107,48 @@ object TransientShieldOverlay {
         currentView != null && activeShieldKey == shieldKey
 
     internal fun currentViewForTest(): View? = currentView
+
+    /**
+     * Resolves the effective auto-dismiss timeout in milliseconds, honoring [AccessibilityManager]
+     * timeout preferences. Returns `null` when automatic dismissal should be disabled (interactive
+     * shields while touch exploration is active).
+     */
+    internal fun resolveEffectiveTimeoutMs(
+        context: Context,
+        baseDurationMs: Long,
+        isInteractive: Boolean,
+        sdkInt: Int = Build.VERSION.SDK_INT
+    ): Long? {
+        val clampedBase = baseDurationMs.coerceIn(400L, 10_000L)
+        val accessibilityManager =
+            context.applicationContext.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+        val touchExplorationEnabled = accessibilityManager?.isTouchExplorationEnabled == true
+
+        if (isInteractive && touchExplorationEnabled) {
+            return null
+        }
+
+        if (sdkInt >= Build.VERSION_CODES.Q &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            accessibilityManager != null
+        ) {
+            var contentFlags = AccessibilityManager.FLAG_CONTENT_TEXT or
+                AccessibilityManager.FLAG_CONTENT_ICONS
+            if (isInteractive) {
+                contentFlags = contentFlags or AccessibilityManager.FLAG_CONTENT_CONTROLS
+            }
+            val recommended = accessibilityManager
+                .getRecommendedTimeoutMillis(clampedBase.toInt(), contentFlags)
+                .toLong()
+            return recommended.coerceAtLeast(clampedBase)
+        }
+
+        if (touchExplorationEnabled) {
+            return maxOf(clampedBase * 3L, PRE_Q_TOUCH_EXPLORATION_MIN_TIMEOUT_MS)
+        }
+
+        return clampedBase
+    }
 
     fun showFullScreenShield(
         context: Context,
@@ -167,7 +211,12 @@ object TransientShieldOverlay {
         extendTimerIfShowing: Boolean
     ) {
         val effectiveKey = shieldKey ?: "${if (bounds == null) "fullscreen" else "pane"}:$title"
-        val clampedDuration = durationMs.coerceIn(400L, 10_000L)
+        val isInteractive = !actionLabel.isNullOrBlank()
+        val effectiveTimeoutMs = resolveEffectiveTimeoutMs(
+            context = context,
+            baseDurationMs = durationMs,
+            isInteractive = isInteractive
+        )
 
         runOnMain {
             // Avoid tear-down/re-add flicker: when the exact same shield violation is
@@ -189,7 +238,9 @@ object TransientShieldOverlay {
                 }
                 if (extendTimerIfShowing) {
                     mainHandler.removeCallbacks(dismissRunnable)
-                    mainHandler.postDelayed(dismissRunnable, clampedDuration)
+                    if (effectiveTimeoutMs != null) {
+                        mainHandler.postDelayed(dismissRunnable, effectiveTimeoutMs)
+                    }
                 }
                 return@runOnMain
             }
@@ -266,6 +317,12 @@ object TransientShieldOverlay {
                         if (isFullScreen &&
                             (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE)
                         ) {
+                            if (isInteractive &&
+                                (event.action == KeyEvent.ACTION_UP ||
+                                    (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0))
+                            ) {
+                                dismissImmediate()
+                            }
                             return true
                         }
                         return super.dispatchKeyEvent(event)
@@ -472,7 +529,8 @@ object TransientShieldOverlay {
                 )
 
                 // Optional primary action button (e.g., PiP "Close & Return to Focus")
-                if (!actionLabel.isNullOrBlank()) {
+                if (isInteractive) {
+                    val minTouchTargetPx = dp(hostContext, 48)
                     val actionButton = Button(hostContext).apply {
                         text = actionLabel
                         isAllCaps = false
@@ -480,6 +538,10 @@ object TransientShieldOverlay {
                         typeface = Typeface.DEFAULT_BOLD
                         setTextColor(COLOR_CTA_TEXT)
                         stateListAnimator = null
+                        minWidth = minTouchTargetPx
+                        minimumWidth = minTouchTargetPx
+                        minHeight = minTouchTargetPx
+                        minimumHeight = minTouchTargetPx
                         background = GradientDrawable().apply {
                             shape = GradientDrawable.RECTANGLE
                             cornerRadius = dp(hostContext, 999).toFloat()
@@ -505,6 +567,44 @@ object TransientShieldOverlay {
                             LinearLayout.LayoutParams.WRAP_CONTENT
                         ).apply {
                             topMargin = dp(hostContext, if (isCompactPane) 16 else 22)
+                            gravity = Gravity.CENTER_HORIZONTAL
+                        }
+                    )
+
+                    val dismissButton = Button(hostContext).apply {
+                        text = "Dismiss"
+                        isAllCaps = false
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(COLOR_HEADLINE)
+                        stateListAnimator = null
+                        minWidth = minTouchTargetPx
+                        minimumWidth = minTouchTargetPx
+                        minHeight = minTouchTargetPx
+                        minimumHeight = minTouchTargetPx
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.RECTANGLE
+                            cornerRadius = dp(hostContext, 999).toFloat()
+                            setColor(COLOR_BADGE_FILL)
+                            setStroke(dp(hostContext, 1), COLOR_CARD_BORDER)
+                        }
+                        setPadding(
+                            dp(hostContext, 24),
+                            dp(hostContext, 12),
+                            dp(hostContext, 24),
+                            dp(hostContext, 12)
+                        )
+                        setOnClickListener {
+                            dismissImmediate()
+                        }
+                    }
+                    card.addView(
+                        dismissButton,
+                        LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply {
+                            topMargin = dp(hostContext, 10)
                             gravity = Gravity.CENTER_HORIZONTAL
                         }
                     )
@@ -549,7 +649,9 @@ object TransientShieldOverlay {
                     }
                     startCardEntranceAnimation(card)
                     startProgressAnimation(progressFill, fillWidthPx, trackWidthPx)
-                    mainHandler.postDelayed(dismissRunnable, clampedDuration)
+                    if (effectiveTimeoutMs != null) {
+                        mainHandler.postDelayed(dismissRunnable, effectiveTimeoutMs)
+                    }
                     return@runOnMain
                 }
             }

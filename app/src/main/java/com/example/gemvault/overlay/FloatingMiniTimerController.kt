@@ -14,9 +14,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,6 +41,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +54,7 @@ import com.example.gemvault.data.local.model.FocusMode
 import com.example.gemvault.focus.FocusRuntimeState
 import com.example.gemvault.focus.FocusSessionEngine
 import com.example.gemvault.ui.theme.TABULAR_NUMBERS_FEATURE
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -69,6 +75,24 @@ class FloatingMiniTimerController(
 
     private var runtimeState by mutableStateOf<FocusRuntimeState?>(null)
     private var isCollapsed by mutableStateOf(false)
+
+    internal fun currentLayoutParamsForTest(): WindowManager.LayoutParams? = overlayLayoutParams
+
+    internal fun isCollapsedForTest(): Boolean = isCollapsed
+
+    internal fun setCollapsedForTest(collapsed: Boolean) {
+        isCollapsed = collapsed
+        recomputeOverlaySize()
+    }
+
+    internal fun cycleDockPosition(): Int? {
+        val view = composeView ?: return null
+        val params = overlayLayoutParams ?: return null
+        val nextY = nextDockY(params.y, context.resources.displayMetrics.heightPixels)
+        params.y = nextY
+        runCatching { windowManager.updateViewLayout(view, params) }
+        return nextY
+    }
 
     fun showOrUpdate(state: FocusRuntimeState) {
         runtimeState = state
@@ -108,11 +132,11 @@ class FloatingMiniTimerController(
                         },
                         onTogglePause = onTogglePause,
                         onOpenApp = onOpenApp,
+                        onCycleDockPosition = { cycleDockPosition() },
                         onDragDeltaY = { deltaY ->
                             val currentParams = overlayLayoutParams ?: return@FloatingMiniTimerPill
-                            val maxY = (context.resources.displayMetrics.heightPixels - 160)
-                                .coerceAtLeast(100)
-                            currentParams.y = (currentParams.y + deltaY.roundToInt()).coerceIn(40, maxY)
+                            val maxY = computeMaxY(context.resources.displayMetrics.heightPixels)
+                            currentParams.y = (currentParams.y + deltaY.roundToInt()).coerceIn(MIN_DOCK_Y, maxY)
                             runCatching { windowManager.updateViewLayout(this, currentParams) }
                         }
                     )
@@ -134,6 +158,8 @@ class FloatingMiniTimerController(
     private fun recomputeOverlaySize() {
         val view = composeView ?: return
         val params = overlayLayoutParams ?: return
+        val maxY = computeMaxY(context.resources.displayMetrics.heightPixels)
+        params.y = params.y.coerceIn(MIN_DOCK_Y, maxY)
         runCatching { windowManager.updateViewLayout(view, params) }
     }
 
@@ -149,6 +175,37 @@ class FloatingMiniTimerController(
         }
         owner?.detach()
     }
+
+    companion object {
+        internal const val MIN_DOCK_Y = 40
+
+        internal fun computeMaxY(screenHeightPx: Int): Int =
+            (screenHeightPx - 160).coerceAtLeast(100)
+
+        /**
+         * Returns top, middle, and bottom vertical dock presets clamped within [MIN_DOCK_Y]..[computeMaxY].
+         */
+        internal fun computeDockPresets(screenHeightPx: Int): List<Int> {
+            val maxY = computeMaxY(screenHeightPx)
+            val span = maxY - MIN_DOCK_Y
+            val edgeInset = (span * 0.08f).roundToInt()
+            val top = (MIN_DOCK_Y + edgeInset).coerceIn(MIN_DOCK_Y, maxY)
+            val middle = ((MIN_DOCK_Y + maxY) / 2).coerceIn(MIN_DOCK_Y, maxY)
+            val bottom = (maxY - edgeInset).coerceIn(MIN_DOCK_Y, maxY)
+            return listOf(top, middle, bottom)
+        }
+
+        /**
+         * Advances from [currentY] to the next dock preset (top -> middle -> bottom -> top),
+         * always choosing the preset after the nearest current preset so the first tap after a
+         * manual drag moves to a distinct preset.
+         */
+        internal fun nextDockY(currentY: Int, screenHeightPx: Int): Int {
+            val presets = computeDockPresets(screenHeightPx)
+            val nearestIndex = presets.indices.minByOrNull { abs(presets[it] - currentY) } ?: 0
+            return presets[(nearestIndex + 1) % presets.size]
+        }
+    }
 }
 
 @Composable
@@ -158,6 +215,7 @@ private fun FloatingMiniTimerPill(
     onToggleCollapse: (Boolean) -> Unit,
     onTogglePause: () -> Unit,
     onOpenApp: () -> Unit,
+    onCycleDockPosition: () -> Unit,
     onDragDeltaY: (Float) -> Unit
 ) {
     val pillBackground = Color(0xFF1E3A18)
@@ -180,6 +238,15 @@ private fun FloatingMiniTimerPill(
         else -> "Time remaining"
     }
 
+    val moveActionSemantics = Modifier.semantics {
+        customActions = listOf(
+            CustomAccessibilityAction("Move timer position") {
+                onCycleDockPosition()
+                true
+            }
+        )
+    }
+
     if (isCollapsed) {
         Surface(
             modifier = Modifier
@@ -189,16 +256,18 @@ private fun FloatingMiniTimerPill(
                         onDragDeltaY(dragAmount.y)
                     }
                 }
-                .clickable { onToggleCollapse(false) },
+                .then(moveActionSemantics)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "Expand mini timer"
+                ) { onToggleCollapse(false) },
             shape = shape,
             color = pillBackground,
             border = BorderStroke(1.dp, pillBorder),
             shadowElevation = 6.dp
         ) {
             Box(
-                modifier = Modifier
-                    .width(34.dp)
-                    .height(48.dp),
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -213,54 +282,77 @@ private fun FloatingMiniTimerPill(
     }
 
     Surface(
-        modifier = Modifier.pointerInput(Unit) {
-            detectDragGestures { change, dragAmount ->
-                change.consume()
-                onDragDeltaY(dragAmount.y)
+        modifier = Modifier
+            .pointerInput(Unit) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    onDragDeltaY(dragAmount.y)
+                }
             }
-        },
+            .then(moveActionSemantics),
         shape = shape,
         color = pillBackground,
         border = BorderStroke(1.dp, pillBorder),
         shadowElevation = 8.dp
     ) {
         Row(
-            modifier = Modifier.padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            // Circular dark-green Pause/Resume icon (or Lock icon in Strict Mode)
+            // Circular dark-green Pause/Resume icon (or Lock icon in Strict Mode) with 48dp hit target
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(CircleShape)
-                    .background(innerDarkGreen)
                     .then(
-                        if (state.canPause) Modifier.clickable(onClick = onTogglePause) else Modifier
+                        if (state.canPause) {
+                            Modifier.clickable(
+                                role = Role.Button,
+                                onClickLabel = if (state.isPaused) "Resume timer" else "Pause timer",
+                                onClick = onTogglePause
+                            )
+                        } else {
+                            Modifier
+                        }
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = when {
-                        !state.canPause -> Icons.Rounded.Lock
-                        state.isPaused -> Icons.Rounded.PlayArrow
-                        else -> Icons.Rounded.Pause
-                    },
-                    contentDescription = when {
-                        !state.canPause -> "Strict mode locked"
-                        state.isPaused -> "Resume"
-                        else -> "Pause"
-                    },
-                    tint = if (!state.canPause) strictGold else leafAccent,
-                    modifier = Modifier.size(18.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(innerDarkGreen),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = when {
+                            !state.canPause -> Icons.Rounded.Lock
+                            state.isPaused -> Icons.Rounded.PlayArrow
+                            else -> Icons.Rounded.Pause
+                        },
+                        contentDescription = when {
+                            !state.canPause -> "Strict mode locked"
+                            state.isPaused -> "Resume"
+                            else -> "Pause"
+                        },
+                        tint = if (!state.canPause) strictGold else leafAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
 
             // Bold white tabular MM:SS + subtitle; tapping reopens GemVault
             Column(
                 modifier = Modifier
-                    .clickable(onClick = onOpenApp)
-                    .padding(end = 4.dp)
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Open FreeWill",
+                        onClick = onOpenApp
+                    )
+                    .padding(horizontal = 4.dp),
+                verticalArrangement = Arrangement.Center
             ) {
                 Text(
                     text = formatted,
@@ -283,19 +375,42 @@ private fun FloatingMiniTimerPill(
                 )
             }
 
+            // Single-tap dock-position toggle button (cycles top / middle / bottom)
+            Box(
+                modifier = Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Move timer position",
+                        onClick = onCycleDockPosition
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SwapVert,
+                    contentDescription = "Move timer position",
+                    tint = Color(0xFFD2E6CE),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
             // Collapse 'X' button
             Box(
                 modifier = Modifier
-                    .size(26.dp)
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(CircleShape)
-                    .clickable { onToggleCollapse(true) },
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "Collapse mini timer"
+                    ) { onToggleCollapse(true) },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Collapse mini timer",
                     tint = Color(0xFFD2E6CE),
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
             Spacer(modifier = Modifier.width(2.dp))
