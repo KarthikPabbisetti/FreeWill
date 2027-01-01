@@ -256,7 +256,7 @@ fun UltraFocusSheet(
                     .padding(top = 12.dp, bottom = 6.dp)
                     .size(width = 36.dp, height = 4.dp)
                     .clip(RoundedCornerShape(100.dp))
-                    .background(colors.textMuted.copy(alpha = 0.45f))
+                    .background(colors.dragHandle)
             )
         }
     ) {
@@ -737,7 +737,7 @@ fun SelectStudyAppsSheet(
                     .padding(top = 12.dp, bottom = 6.dp)
                     .size(width = 36.dp, height = 4.dp)
                     .clip(RoundedCornerShape(100.dp))
-                    .background(colors.textMuted.copy(alpha = 0.45f))
+                    .background(colors.dragHandle)
             )
         }
     ) {
@@ -838,8 +838,8 @@ fun SelectStudyAppsSheet(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = colors.cardSurface,
                     unfocusedContainerColor = colors.cardSurface,
-                    focusedBorderColor = LeafGreenTrack.copy(alpha = 0.7f),
-                    unfocusedBorderColor = colors.cardBorder,
+                    focusedBorderColor = colors.primaryAccent,
+                    unfocusedBorderColor = colors.controlBorder,
                     focusedTextColor = colors.textPrimary,
                     unfocusedTextColor = colors.textPrimary
                 )

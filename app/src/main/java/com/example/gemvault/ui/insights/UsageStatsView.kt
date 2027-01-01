@@ -509,7 +509,7 @@ fun UsageStatsView(
                 contentAlignment = Alignment.Center
             ) {
                 CircularProgressIndicator(
-                    color = GemVaultPalette.LeafGreen,
+                    color = colors.primaryAccent,
                     strokeWidth = 3.dp,
                     modifier = Modifier.size(38.dp)
                 )
@@ -540,13 +540,13 @@ fun UsageStatsView(
                                         modifier = Modifier
                                             .size(40.dp)
                                             .clip(CircleShape)
-                                            .background(GemVaultPalette.SegmentedPillFill),
+                                            .background(colors.segmentedSelectedFill),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Shield,
                                             contentDescription = null,
-                                            tint = GemVaultPalette.LeafGreen
+                                            tint = colors.segmentedSelectedText
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(12.dp))
@@ -569,8 +569,8 @@ fun UsageStatsView(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(100.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = GemVaultPalette.LeafGreen,
-                                        contentColor = GemVaultPalette.ObsidianCanvas
+                                        containerColor = colors.primaryAccent,
+                                        contentColor = colors.canvas
                                     )
                                 ) {
                                     Text(
@@ -808,7 +808,7 @@ fun UsageStatsView(
                             focusedContainerColor = colors.elevatedSheet,
                             unfocusedContainerColor = colors.elevatedSheet,
                             focusedBorderColor = colors.primaryAccent,
-                            unfocusedBorderColor = colors.cardBorder,
+                            unfocusedBorderColor = colors.controlBorder,
                             focusedTextColor = colors.textPrimary,
                             unfocusedTextColor = colors.textPrimary
                         )
@@ -1646,8 +1646,9 @@ private fun AppCategoryAndLimitSheet(
                             valueRange = 5f..720f,
                             enabled = !isStrictLocked,
                             colors = SliderDefaults.colors(
-                                thumbColor = GemVaultPalette.LeafGreen,
-                                activeTrackColor = GemVaultPalette.LeafGreen
+                                thumbColor = colors.primaryAccent,
+                                activeTrackColor = colors.primaryAccent,
+                                inactiveTrackColor = colors.ringTrack
                             )
                         )
                         Row(
@@ -1760,8 +1761,8 @@ private fun UsageStatsHelpSheet(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(100.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = GemVaultPalette.LeafGreen,
-                        contentColor = GemVaultPalette.ObsidianCanvas
+                        containerColor = colors.primaryAccent,
+                        contentColor = colors.canvas
                     )
                 ) {
                     Text("Grant Usage Access", fontWeight = FontWeight.Bold)

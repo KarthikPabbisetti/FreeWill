@@ -282,7 +282,7 @@ fun GemVaultSwitch(
             checkedTrackColor = colors.primaryAccent,
             uncheckedThumbColor = colors.textSecondary,
             uncheckedTrackColor = colors.elevatedSheet,
-            uncheckedBorderColor = colors.cardBorder
+            uncheckedBorderColor = colors.controlBorder
         )
     )
 }
@@ -310,7 +310,7 @@ fun GemVaultModalBottomSheet(
                     .padding(top = 12.dp, bottom = 8.dp)
                     .size(width = 36.dp, height = 4.dp)
                     .clip(RoundedCornerShape(100.dp))
-                    .background(colors.textMuted.copy(alpha = 0.45f))
+                    .background(colors.dragHandle)
             )
         },
         content = content

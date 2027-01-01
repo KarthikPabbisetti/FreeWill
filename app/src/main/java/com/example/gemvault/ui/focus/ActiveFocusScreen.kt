@@ -1303,7 +1303,7 @@ private fun FocusMenuSheet(
                     .padding(top = 12.dp, bottom = 6.dp)
                     .size(width = 36.dp, height = 4.dp)
                     .clip(RoundedCornerShape(100.dp))
-                    .background(colors.textMuted.copy(alpha = 0.45f))
+                    .background(colors.dragHandle)
             )
         }
     ) {
@@ -1595,8 +1595,8 @@ private fun TagPickerSheet(
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = GemVaultPalette.LeafGreen,
-                        unfocusedBorderColor = colors.cardBorder,
+                        focusedBorderColor = colors.primaryAccent,
+                        unfocusedBorderColor = colors.controlBorder,
                         focusedTextColor = colors.textPrimary,
                         unfocusedTextColor = colors.textPrimary
                     )
@@ -1655,7 +1655,7 @@ private fun ActiveBlockedAppsDrawerSheet(
                     .padding(top = 12.dp, bottom = 6.dp)
                     .size(width = 36.dp, height = 4.dp)
                     .clip(RoundedCornerShape(100.dp))
-                    .background(colors.textMuted.copy(alpha = 0.45f))
+                    .background(colors.dragHandle)
             )
         }
     ) {

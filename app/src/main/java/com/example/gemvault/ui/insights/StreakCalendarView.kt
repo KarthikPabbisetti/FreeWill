@@ -58,7 +58,6 @@ import java.time.format.TextStyle
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
-private val FreezeSkyBlue = Color(0xFF38BDF8)
 private val RepairedPurple = Color(0xFFA855F7)
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -111,7 +110,7 @@ fun StreakCalendarView(
     val periodStartKey = if (activePeriodIdx == 0) today.toString() else weekStart.toString()
     val periodEndKey = if (activePeriodIdx == 0) today.toString() else weekStart.plusDays(6).toString()
 
-    val tagBreakdown = remember(uiState.completedSessionsHistory, uiState.tags, periodStartKey, periodEndKey) {
+    val tagBreakdown = remember(uiState.completedSessionsHistory, uiState.tags, periodStartKey, periodEndKey, colors.primaryAccent) {
         val filtered = uiState.completedSessionsHistory.filter {
             it.dayKey in periodStartKey..periodEndKey
         }
@@ -124,7 +123,7 @@ fun StreakCalendarView(
                 val tag = uiState.tags.firstOrNull { it.id == tagId }
                 Triple(
                     tag?.name ?: "Untagged",
-                    parseHexColorOrDefault(tag?.colorHex, GemVaultPalette.LeafGreen),
+                    parseHexColorOrDefault(tag?.colorHex, colors.primaryAccent),
                     ms to (ms.toFloat() / grandTotal.toFloat())
                 )
             }
@@ -216,7 +215,7 @@ fun StreakCalendarView(
                     Icon(
                         imageVector = Icons.Rounded.AcUnit,
                         contentDescription = null,
-                        tint = FreezeSkyBlue,
+                        tint = colors.freezeAccent,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
@@ -317,7 +316,7 @@ fun StreakCalendarView(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     LegendChip("Streak day", colors.productiveGreen)
-                    LegendChip("Freeze used", FreezeSkyBlue)
+                    LegendChip("Freeze used", colors.freezeAccent)
                     LegendChip("Repaired", RepairedPurple)
                     LegendChip("Missed", colors.strictCrimson)
                 }
@@ -418,8 +417,8 @@ private fun CalendarDayCell(
             colors.textPrimary
         )
         record?.freezeUsed == true -> Triple(
-            FreezeSkyBlue.copy(alpha = 0.25f),
-            FreezeSkyBlue,
+            colors.freezeAccent.copy(alpha = 0.25f),
+            colors.freezeAccent,
             colors.textPrimary
         )
         record?.goalMet == true -> Triple(

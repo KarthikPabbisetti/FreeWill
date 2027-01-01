@@ -78,7 +78,7 @@ fun MusicSheet(
                     .padding(top = 12.dp, bottom = 6.dp)
                     .size(width = 36.dp, height = 4.dp)
                     .clip(RoundedCornerShape(100.dp))
-                    .background(colors.textMuted.copy(alpha = 0.45f))
+                    .background(colors.dragHandle)
             )
         }
     ) {
@@ -246,7 +246,7 @@ private fun FocusRadioRing(selected: Boolean) {
             modifier = Modifier
                 .size(22.dp)
                 .clip(CircleShape)
-                .border(1.5.dp, colors.cardBorder, CircleShape)
+                .border(1.5.dp, colors.controlBorder, CircleShape)
         )
     }
 }

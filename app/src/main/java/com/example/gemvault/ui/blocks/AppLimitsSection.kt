@@ -117,7 +117,7 @@ fun AppLimitsHeaderRow(
                 Icon(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = null,
-                    tint = GemVaultPalette.LeafGreen,
+                    tint = colors.primaryAccent,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
@@ -125,7 +125,7 @@ fun AppLimitsHeaderRow(
                     text = "Add App",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = GemVaultPalette.LeafGreen,
+                    color = colors.primaryAccent,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis
@@ -184,7 +184,7 @@ fun AppLimitSummaryCard(
                         Icon(
                             imageVector = Icons.Rounded.Lock,
                             contentDescription = "Strict mode",
-                            tint = GemVaultPalette.LeafGreen,
+                            tint = colors.primaryAccent,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -356,8 +356,8 @@ fun SelectAppForLimitSheet(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = colors.cardSurface,
                     unfocusedContainerColor = colors.cardSurface,
-                    focusedBorderColor = GemVaultPalette.LeafGreen,
-                    unfocusedBorderColor = colors.cardBorder,
+                    focusedBorderColor = colors.primaryAccent,
+                    unfocusedBorderColor = colors.controlBorder,
                     focusedTextColor = colors.textPrimary,
                     unfocusedTextColor = colors.textPrimary
                 )
@@ -433,7 +433,7 @@ fun SelectAppForLimitSheet(
                                         fontFeatureSettings = "tnum"
                                     ),
                                     color = if (existing != null) {
-                                        GemVaultPalette.LeafGreen
+                                        colors.primaryAccent
                                     } else if (item.bucket == AppBucket.DISTRACTING) {
                                         colors.distractingOrange
                                     } else {
@@ -566,7 +566,7 @@ fun AppLimitConfigSheet(
                             "Resets daily at midnight"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (isStrictLockedToday) GemVaultPalette.LeafGreen else colors.textSecondary,
+                        color = if (isStrictLockedToday) colors.primaryAccent else colors.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -609,7 +609,7 @@ fun AppLimitConfigSheet(
                         text = formatCompactMinutes(totalMinutes),
                         style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Bold,
-                        color = GemVaultPalette.LeafGreen
+                        color = colors.primaryAccent
                     )
                 }
 
@@ -702,7 +702,7 @@ fun AppLimitConfigSheet(
                                             ),
                                             fontWeight = FontWeight.SemiBold,
                                             color = if (selected) {
-                                                GemVaultPalette.AuroraGreen
+                                                colors.segmentedSelectedText
                                             } else {
                                                 colors.textSecondary
                                             },
@@ -1031,24 +1031,25 @@ fun LeafGreenConfigSwitch(
         enabled = enabled,
         modifier = modifier,
         colors = SwitchDefaults.colors(
-            checkedThumbColor = Color(0xFF0A0B0A),
-            checkedTrackColor = GemVaultPalette.LeafGreen,
+            checkedThumbColor = colors.canvas,
+            checkedTrackColor = colors.primaryAccent,
             uncheckedThumbColor = colors.textSecondary,
             uncheckedTrackColor = colors.ringTrack,
-            uncheckedBorderColor = colors.cardBorder,
-            disabledCheckedThumbColor = Color(0xFF0A0B0A),
-            disabledCheckedTrackColor = GemVaultPalette.LeafGreen.copy(alpha = 0.5f)
+            uncheckedBorderColor = colors.controlBorder,
+            disabledCheckedThumbColor = colors.canvas,
+            disabledCheckedTrackColor = colors.primaryAccent.copy(alpha = 0.5f)
         )
     )
 }
 
 @Composable
 fun SheetDragHandle() {
+    val colors = GemVaultTheme.colors
     Box(
         modifier = Modifier
             .padding(top = 12.dp, bottom = 6.dp)
             .size(width = 36.dp, height = 4.dp)
             .clip(RoundedCornerShape(100.dp))
-            .background(Color(0xFF6E776E).copy(alpha = 0.5f))
+            .background(colors.dragHandle)
     )
 }
