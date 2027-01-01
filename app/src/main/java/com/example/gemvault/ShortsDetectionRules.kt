@@ -46,6 +46,34 @@ data class ExternalDetectionRules(
     ),
     val browserUrlBarIds: Map<String, List<String>> = DEFAULT_BROWSER_URL_BAR_IDS
 ) {
+    internal val normalizedYoutubePlayerContainerIds: Set<String> =
+        youtubePlayerContainerIds.mapTo(LinkedHashSet(youtubePlayerContainerIds.size)) {
+            it.lowercase(Locale.ROOT)
+        }
+
+    internal val normalizedInstagramPlayerContainerIds: Set<String> =
+        instagramPlayerContainerIds.mapTo(LinkedHashSet(instagramPlayerContainerIds.size)) {
+            it.lowercase(Locale.ROOT)
+        }
+
+    internal val normalizedFacebookPlayerContainerIds: Set<String> =
+        facebookPlayerContainerIds.mapTo(LinkedHashSet(facebookPlayerContainerIds.size)) {
+            it.lowercase(Locale.ROOT)
+        }
+
+    internal val normalizedSnapchatPlayerContainerIds: Set<String> =
+        snapchatPlayerContainerIds.mapTo(LinkedHashSet(snapchatPlayerContainerIds.size)) {
+            it.lowercase(Locale.ROOT)
+        }
+
+    internal val normalizedCandidatePlayerContainerIds: Set<String> = buildSet {
+        addAll(ShortsDetectionRules.NORMALIZED_CANDIDATE_PLAYER_CONTAINERS)
+        addAll(normalizedYoutubePlayerContainerIds)
+        addAll(normalizedInstagramPlayerContainerIds)
+        addAll(normalizedFacebookPlayerContainerIds)
+        addAll(normalizedSnapchatPlayerContainerIds)
+    }
+
     val allDeepInspectionPackages: Set<String>
         get() = youtubePackages +
             instagramPackages +
@@ -293,12 +321,19 @@ object ShortsDetectionRules {
         "opera_page_view"
     )
 
+    internal val NORMALIZED_CANDIDATE_PLAYER_CONTAINERS: Set<String> = CANDIDATE_PLAYER_CONTAINERS
+        .mapTo(LinkedHashSet(CANDIDATE_PLAYER_CONTAINERS.size)) { it.lowercase(Locale.ROOT) }
+
+    private val DEFAULT_RULES: ExternalDetectionRules by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        ExternalDetectionRules()
+    }
+
     fun isPackageInstaller(packageName: String): Boolean =
         packageName.contains("packageinstaller", ignoreCase = true)
 
     fun isSettingsPackage(
         packageName: String,
-        rules: ExternalDetectionRules = ExternalDetectionRules()
+        rules: ExternalDetectionRules = DEFAULT_RULES
     ): Boolean = packageName in SETTINGS_PACKAGES || packageName in rules.settingsPackages
 
     private val TAMPER_PHRASES = listOf(
@@ -349,7 +384,7 @@ object ShortsDetectionRules {
 
     fun isNoisySeekbarId(
         viewId: String,
-        rules: ExternalDetectionRules = ExternalDetectionRules()
+        rules: ExternalDetectionRules = DEFAULT_RULES
     ): Boolean {
         if (viewId.isBlank()) return false
         val lower = viewId.lowercase(Locale.ROOT)
@@ -358,15 +393,11 @@ object ShortsDetectionRules {
 
     fun isCandidatePlayerContainer(
         viewId: String,
-        rules: ExternalDetectionRules = ExternalDetectionRules()
+        rules: ExternalDetectionRules = DEFAULT_RULES
     ): Boolean {
         if (viewId.isBlank()) return false
         val lower = viewId.lowercase(Locale.ROOT)
-        return CANDIDATE_PLAYER_CONTAINERS.any { lower.contains(it) } ||
-            rules.youtubePlayerContainerIds.any { lower.contains(it.lowercase(Locale.ROOT)) } ||
-            rules.instagramPlayerContainerIds.any { lower.contains(it.lowercase(Locale.ROOT)) } ||
-            rules.facebookPlayerContainerIds.any { lower.contains(it.lowercase(Locale.ROOT)) } ||
-            rules.snapchatPlayerContainerIds.any { lower.contains(it.lowercase(Locale.ROOT)) }
+        return rules.normalizedCandidatePlayerContainerIds.any { lower.contains(it) }
     }
 
     /**
@@ -398,7 +429,7 @@ object ShortsDetectionRules {
         contentDesc: String,
         text: String,
         isSelected: Boolean
-    ): Boolean = matchesShortsNode(viewId, contentDesc, text, isSelected, null, null, ExternalDetectionRules())
+    ): Boolean = matchesShortsNode(viewId, contentDesc, text, isSelected, null, null, DEFAULT_RULES)
 
     fun matchesShortsNode(
         viewId: String,
@@ -407,7 +438,7 @@ object ShortsDetectionRules {
         isSelected: Boolean,
         nodeBounds: RectBounds?,
         windowBounds: RectBounds?,
-        rules: ExternalDetectionRules = ExternalDetectionRules()
+        rules: ExternalDetectionRules = DEFAULT_RULES
     ): Boolean {
         val id = viewId.lowercase(Locale.ROOT)
         val desc = contentDesc.lowercase(Locale.ROOT)
@@ -430,7 +461,7 @@ object ShortsDetectionRules {
             if (id.contains("reel_recycler")) {
                 return nodeBounds != null && windowBounds != null
             }
-            if (rules.youtubePlayerContainerIds.any { id.contains(it.lowercase(Locale.ROOT)) }) {
+            if (rules.normalizedYoutubePlayerContainerIds.any { id.contains(it) }) {
                 return true
             }
         }
@@ -481,7 +512,7 @@ object ShortsDetectionRules {
         contentDesc: String,
         text: String,
         isSelected: Boolean
-    ): Boolean = matchesReelsNode(viewId, contentDesc, text, isSelected, null, null, ExternalDetectionRules())
+    ): Boolean = matchesReelsNode(viewId, contentDesc, text, isSelected, null, null, DEFAULT_RULES)
 
     fun matchesReelsNode(
         viewId: String,
@@ -490,7 +521,7 @@ object ShortsDetectionRules {
         isSelected: Boolean,
         nodeBounds: RectBounds?,
         windowBounds: RectBounds?,
-        rules: ExternalDetectionRules = ExternalDetectionRules()
+        rules: ExternalDetectionRules = DEFAULT_RULES
     ): Boolean {
         val id = viewId.lowercase(Locale.ROOT)
         val desc = contentDesc.lowercase(Locale.ROOT)
@@ -512,7 +543,7 @@ object ShortsDetectionRules {
             return false
         }
 
-        return rules.instagramPlayerContainerIds.any { id.contains(it.lowercase(Locale.ROOT)) } ||
+        return rules.normalizedInstagramPlayerContainerIds.any { id.contains(it) } ||
             id.contains("clips_video_container") ||
             id.contains("clips_viewer_view_pager") ||
             id.contains("clips_media_component") ||
@@ -528,7 +559,7 @@ object ShortsDetectionRules {
         isSelected: Boolean,
         nodeBounds: RectBounds? = null,
         windowBounds: RectBounds? = null,
-        rules: ExternalDetectionRules = ExternalDetectionRules()
+        rules: ExternalDetectionRules = DEFAULT_RULES
     ): Boolean {
         val id = viewId.lowercase(Locale.ROOT)
         val desc = contentDesc.lowercase(Locale.ROOT)
@@ -546,7 +577,7 @@ object ShortsDetectionRules {
             return false
         }
 
-        return rules.facebookPlayerContainerIds.any { id.contains(it.lowercase(Locale.ROOT)) } ||
+        return rules.normalizedFacebookPlayerContainerIds.any { id.contains(it) } ||
             id.contains("fb_shorts_viewer") ||
             id.contains("fb_shorts_video_container") ||
             id.contains("reels_viewer_container") ||
@@ -562,7 +593,7 @@ object ShortsDetectionRules {
         isSelected: Boolean,
         nodeBounds: RectBounds? = null,
         windowBounds: RectBounds? = null,
-        rules: ExternalDetectionRules = ExternalDetectionRules()
+        rules: ExternalDetectionRules = DEFAULT_RULES
     ): Boolean {
         val id = viewId.lowercase(Locale.ROOT)
         val desc = contentDesc.lowercase(Locale.ROOT)
@@ -580,7 +611,7 @@ object ShortsDetectionRules {
             return false
         }
 
-        return rules.snapchatPlayerContainerIds.any { id.contains(it.lowercase(Locale.ROOT)) } ||
+        return rules.normalizedSnapchatPlayerContainerIds.any { id.contains(it) } ||
             id.contains("spotlight_opera_view") ||
             id.contains("opera_page_view") ||
             id.contains("spotlight_player") ||
