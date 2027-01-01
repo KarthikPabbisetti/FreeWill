@@ -14,6 +14,7 @@ import com.example.gemvault.DetoxTimerManager.Platform
 import com.example.gemvault.ShortsBlockerService
 import com.example.gemvault.ShortsDetectionRules
 import com.example.gemvault.blocker.YouTubeStudyModeEngine
+import com.example.gemvault.data.local.DirectBootLockStore
 import com.example.gemvault.data.local.GemVaultDatabase
 import com.example.gemvault.data.local.StrictLockRecoveryRepository
 import com.example.gemvault.data.repository.ScheduleMutationRepository
@@ -184,7 +185,13 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
         val nowMs = System.currentTimeMillis()
         val existingLimits = appLimitDao.observeAll().first()
         for (limit in existingLimits) {
-            val reconciled = DailyLimitResetHelper.reconcileAppLimit(limit, today, nowMs)
+            val monotonicActive = DirectBootLockStore.isAppLimitStrictLockActive(appContext, limit.packageName)
+            val reconciled = DailyLimitResetHelper.reconcileAppLimit(
+                limit = limit,
+                today = today,
+                nowMs = nowMs,
+                monotonicLockActive = monotonicActive
+            )
             if (reconciled != limit) {
                 appLimitDao.upsert(reconciled)
             }
@@ -482,15 +489,29 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
         val today = LocalDate.now()
         val todayKey = today.toString()
         val nowMs = System.currentTimeMillis()
+        val monotonicActive = DirectBootLockStore.isAppLimitStrictLockActive(appContext, packageName)
+        if (monotonicActive) return true
         val rawExisting = appLimitDao.getByPackage(packageName) ?: return false
-        val existing = DailyLimitResetHelper.reconcileAppLimit(rawExisting, today, nowMs)
+        val existing = DailyLimitResetHelper.reconcileAppLimit(
+            limit = rawExisting,
+            today = today,
+            nowMs = nowMs,
+            monotonicLockActive = false
+        )
         if (existing.strictLockedUntilMs > nowMs) return true
         val policy = prefsRepo.userPreferences.first().appLimitPolicies[packageName]?.reconcileForDay(todayKey)
         if (policy?.strictMode != true || !existing.isEnabled) return false
         val snapshot = dailyUsageDao.getSnapshot(todayKey, packageName)?.foregroundMs ?: 0L
         val stitched = UsageStatsStitcher.queryAndStitchForDay(appContext, today, nowMs)[packageName]?.foregroundMs ?: 0L
         val usedTodayMs = maxOf(snapshot, stitched)
-        return DailyLimitResetHelper.isLimitModificationLockedToday(existing, policy, usedTodayMs, today, nowMs)
+        return DailyLimitResetHelper.isLimitModificationLockedToday(
+            limit = existing,
+            policy = policy,
+            usedTodayMs = usedTodayMs,
+            today = today,
+            nowMs = nowMs,
+            monotonicLockActive = false
+        )
     }
 
     fun upsertAppLimit(
@@ -506,8 +527,11 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
             val today = LocalDate.now()
             val todayKey = today.toString()
             val nowMs = System.currentTimeMillis()
+            val monotonicActive = DirectBootLockStore.isAppLimitStrictLockActive(appContext, packageName)
             val rawExisting = appLimitDao.getByPackage(packageName)
-            val existing = rawExisting?.let { DailyLimitResetHelper.reconcileAppLimit(it, today, nowMs) }
+            val existing = rawExisting?.let {
+                DailyLimitResetHelper.reconcileAppLimit(it, today, nowMs, monotonicLockActive = monotonicActive)
+            }
             if (existing != null && budgetMs > existing.dailyBudgetMs && isAppLimitModificationLocked(packageName)) {
                 return@launch
             }
@@ -551,8 +575,11 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
             val today = LocalDate.now()
             val todayKey = today.toString()
             val nowMs = System.currentTimeMillis()
+            val monotonicActive = DirectBootLockStore.isAppLimitStrictLockActive(appContext, packageName)
             val rawExisting = appLimitDao.getByPackage(packageName)
-            val existing = rawExisting?.let { DailyLimitResetHelper.reconcileAppLimit(it, today, nowMs) }
+            val existing = rawExisting?.let {
+                DailyLimitResetHelper.reconcileAppLimit(it, today, nowMs, monotonicLockActive = monotonicActive)
+            }
             val existingPolicy = prefsRepo.userPreferences.first().appLimitPolicies[packageName]
                 ?.reconcileForDay(todayKey)
 
@@ -565,9 +592,22 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
             val effectiveStrict = if (isStrictLockedToday) true else strictMode
             val effectiveEmergencyMax = if (effectiveStrict) 0 else safeEmergency
             val lockedUntil = if (effectiveStrict) {
-                DailyLimitResetHelper.nextMidnightEpochMs(today)
+                maxOf(
+                    existing?.strictLockedUntilMs ?: 0L,
+                    DailyLimitResetHelper.nextMidnightEpochMs(today)
+                )
             } else {
                 0L
+            }
+
+            if (effectiveStrict) {
+                val lockDurationMs = (lockedUntil - nowMs).coerceAtLeast(60_000L)
+                DirectBootLockStore.upsertAppLimitStrictLock(
+                    context = appContext,
+                    packageName = packageName,
+                    durationMs = lockDurationMs,
+                    nowWallMs = nowMs
+                )
             }
 
             appLimitDao.upsert(
@@ -579,7 +619,11 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
                     pauseDurationSec = existing?.pauseDurationSec ?: 4,
                     strictLockedUntilMs = lockedUntil,
                     emergencyMinutesUsedToday = existing?.emergencyMinutesUsedToday ?: 0,
-                    lastResetDayKey = todayKey
+                    lastResetDayKey = if (monotonicActive && !existing?.lastResetDayKey.isNullOrBlank()) {
+                        existing!!.lastResetDayKey
+                    } else {
+                        todayKey
+                    }
                 )
             )
             prefsRepo.upsertAppLimitPolicy(
@@ -631,7 +675,15 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
     fun lockAppLimitStrictForToday(packageName: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val today = LocalDate.now()
+            val nowMs = System.currentTimeMillis()
             val endOfTodayMs = DailyLimitResetHelper.nextMidnightEpochMs(today)
+            val lockDurationMs = (endOfTodayMs - nowMs).coerceAtLeast(60_000L)
+            DirectBootLockStore.upsertAppLimitStrictLock(
+                context = appContext,
+                packageName = packageName,
+                durationMs = lockDurationMs,
+                nowWallMs = nowMs
+            )
             appLimitDao.setStrictLockedUntil(packageName, endOfTodayMs)
             val existingPolicy = prefsRepo.userPreferences.first().appLimitPolicies[packageName]
                 ?.reconcileForDay(today.toString())

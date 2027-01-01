@@ -10,6 +10,7 @@ import com.example.gemvault.blocker.BlockerEngineCoordinator
 import com.example.gemvault.blocker.StudyModeExitAction
 import com.example.gemvault.blocker.StudyModeSoftBackTracker
 import com.example.gemvault.blocker.YouTubeStudyModeEngine
+import com.example.gemvault.data.local.DirectBootLockStore
 import com.example.gemvault.data.local.GemVaultDatabase
 import com.example.gemvault.data.local.UserPreferencesRepository
 import com.example.gemvault.data.local.entity.AppLimitEntity
@@ -377,12 +378,24 @@ object AppBlockerInterceptor {
         val appContext = context.applicationContext
         val today = LocalDate.now()
         val todayKey = today.toString()
-        if (hasActiveEmergencyPass(packageName, todayKey)) {
+        val nowMs = System.currentTimeMillis()
+        val monotonicLockActive = DirectBootLockStore.isAppLimitStrictLockActive(appContext, packageName)
+        if (!monotonicLockActive && hasActiveEmergencyPass(packageName, todayKey)) {
             return false
         }
-        val reconciledLimit = DailyLimitResetHelper.reconcileAppLimit(limit, today)
+        val reconciledLimit = DailyLimitResetHelper.reconcileAppLimit(
+            limit = limit,
+            today = today,
+            nowMs = nowMs,
+            monotonicLockActive = monotonicLockActive
+        )
+        val effectiveDayKey = if (monotonicLockActive && reconciledLimit.lastResetDayKey.isNotBlank()) {
+            reconciledLimit.lastResetDayKey
+        } else {
+            todayKey
+        }
         val stitched = getTodayUsageCached(appContext, today, todayKey)
-        val cacheKey = "$todayKey:$packageName"
+        val cacheKey = "$effectiveDayKey:$packageName"
         val nowElapsed = SystemClock.elapsedRealtime()
         val lastFetch = cachedRoomFetchElapsedMs[cacheKey] ?: 0L
         if (nowElapsed - lastFetch >= USAGE_CACHE_TTL_MS) {
@@ -390,13 +403,23 @@ object AppBlockerInterceptor {
             scope.launch {
                 val snapshot = GemVaultDatabase.getInstance(appContext)
                     .dailyUsageSnapshotDao()
-                    .getSnapshot(todayKey, packageName)
+                    .getSnapshot(effectiveDayKey, packageName)
                 cachedRoomUsageMsByDayAndPkg[cacheKey] = snapshot?.foregroundMs ?: 0L
             }
         }
         val roomMs = cachedRoomUsageMsByDayAndPkg[cacheKey] ?: 0L
-        val usedMs = maxOf(stitched[packageName]?.foregroundMs ?: 0L, roomMs)
-        return DailyLimitResetHelper.isLimitReached(reconciledLimit, usedMs, today)
+        val todayRoomMs = if (effectiveDayKey != todayKey) {
+            cachedRoomUsageMsByDayAndPkg["$todayKey:$packageName"] ?: 0L
+        } else {
+            0L
+        }
+        val usedMs = maxOf(stitched[packageName]?.foregroundMs ?: 0L, roomMs, todayRoomMs)
+        return DailyLimitResetHelper.isLimitReached(
+            limit = reconciledLimit,
+            usedTodayMs = usedMs,
+            today = today,
+            monotonicLockActive = monotonicLockActive
+        )
     }
 
     fun remainingEmergencyUsesForLimit(
@@ -404,12 +427,22 @@ object AppBlockerInterceptor {
         packageName: String,
         limit: AppLimitEntity
     ): Int {
+        val appContext = context.applicationContext
         val today = LocalDate.now()
         val todayKey = today.toString()
-        val policy = BlockerEngineCoordinator.getInstance(context.applicationContext)
+        val monotonicLockActive = DirectBootLockStore.isAppLimitStrictLockActive(appContext, packageName)
+        val policy = BlockerEngineCoordinator.getInstance(appContext)
             .snapshot.prefs.appLimitPolicies[packageName]
             ?.reconcileForDay(todayKey)
-        if (DailyLimitResetHelper.isStrictLockedForToday(limit, policy, today)) return 0
+        if (DailyLimitResetHelper.isStrictLockedForToday(
+                limit = limit,
+                policy = policy,
+                today = today,
+                monotonicLockActive = monotonicLockActive
+            )
+        ) {
+            return 0
+        }
         return policy?.emergencyUsesRemaining(todayKey) ?: 0
     }
 
@@ -511,24 +544,49 @@ object AppBlockerInterceptor {
 
             val today = LocalDate.now()
             val todayKey = today.toString()
-            if (hasActiveEmergencyPass(packageName, todayKey)) {
+            val nowMs = System.currentTimeMillis()
+            val monotonicLockActive = DirectBootLockStore.isAppLimitStrictLockActive(appContext, packageName)
+            if (!monotonicLockActive && hasActiveEmergencyPass(packageName, todayKey)) {
                 dismissOverlay(appContext)
                 return@launch
             }
-            val limit = DailyLimitResetHelper.reconcileAppLimit(rawLimit, today)
+            val limit = DailyLimitResetHelper.reconcileAppLimit(
+                limit = rawLimit,
+                today = today,
+                nowMs = nowMs,
+                monotonicLockActive = monotonicLockActive
+            )
             if (limit != rawLimit) {
                 db.appLimitDao().upsert(limit)
                 UserPreferencesRepository.create(appContext).resetAppLimitPoliciesForDayIfNeeded(todayKey)
             }
 
+            val effectiveDayKey = if (monotonicLockActive && limit.lastResetDayKey.isNotBlank()) {
+                limit.lastResetDayKey
+            } else {
+                todayKey
+            }
             val stitched = getTodayUsageCached(appContext, today, todayKey)
-            val snapshot = db.dailyUsageSnapshotDao().getSnapshot(todayKey, packageName)
-            val cacheKey = "$todayKey:$packageName"
+            val snapshot = db.dailyUsageSnapshotDao().getSnapshot(effectiveDayKey, packageName)
+            val todaySnapshot = if (effectiveDayKey != todayKey) {
+                db.dailyUsageSnapshotDao().getSnapshot(todayKey, packageName)
+            } else {
+                null
+            }
+            val cacheKey = "$effectiveDayKey:$packageName"
             cachedRoomUsageMsByDayAndPkg[cacheKey] = snapshot?.foregroundMs ?: 0L
             cachedRoomFetchElapsedMs[cacheKey] = SystemClock.elapsedRealtime()
-            val usedMs = maxOf(stitched[packageName]?.foregroundMs ?: 0L, snapshot?.foregroundMs ?: 0L)
+            val usedMs = maxOf(
+                stitched[packageName]?.foregroundMs ?: 0L,
+                snapshot?.foregroundMs ?: 0L,
+                todaySnapshot?.foregroundMs ?: 0L
+            )
             val appName = resolveAppDisplayName(appContext, packageName)
-            val effectiveBudgetMs = DailyLimitResetHelper.effectiveDailyBudgetMs(limit, today)
+            val effectiveBudgetMs = DailyLimitResetHelper.effectiveDailyBudgetMs(
+                limit = limit,
+                today = today,
+                monotonicLockActive = monotonicLockActive
+            )
             val policy = BlockerEngineCoordinator.getInstance(appContext)
                 .snapshot.prefs.appLimitPolicies[packageName]
                 ?.reconcileForDay(todayKey)
@@ -539,7 +597,13 @@ object AppBlockerInterceptor {
                 if (isNewTransition) {
                     db.dailyUsageSnapshotDao().incrementBlockedAttempt(todayKey, packageName)
                 }
-                val isStrict = DailyLimitResetHelper.isStrictLockedForToday(limit, policy, today)
+                val isStrict = DailyLimitResetHelper.isStrictLockedForToday(
+                    limit = limit,
+                    policy = policy,
+                    today = today,
+                    nowMs = nowMs,
+                    monotonicLockActive = monotonicLockActive
+                )
                 val emergencyLeft = if (isStrict) 0 else (policy?.emergencyUsesRemaining(todayKey) ?: 0)
                 enforceWholeAppHardBlock(
                     context = appContext,

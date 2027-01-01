@@ -506,4 +506,70 @@ class AntiTamperClassifierTest {
             ).shouldBlock
         )
     }
+
+    @Test
+    fun blocksDateAndTimeSettingsDuringActiveStrictOrUninstallProtectedLocks() {
+        val dateTimeScreen = listOf(
+            TamperWindowSnapshot(
+                packageName = "com.android.settings",
+                className = "com.android.settings.SubSettings",
+                texts = listOf("Date & time", "Set time automatically", "Set date", "Set time", "Time zone")
+            )
+        )
+
+        val underStrict = AntiTamperClassifier.classify(
+            windows = dateTimeScreen,
+            isStrictModeActive = true,
+            isUninstallProtected = false
+        )
+        assertTrue(underStrict.shouldBlock)
+        assertEquals(TamperMatchKind.SETTINGS_DATE_TIME, underStrict.matchKind)
+
+        val underUninstallProtection = AntiTamperClassifier.classify(
+            windows = dateTimeScreen,
+            isStrictModeActive = false,
+            isUninstallProtected = true
+        )
+        assertTrue(underUninstallProtection.shouldBlock)
+        assertEquals(TamperMatchKind.SETTINGS_DATE_TIME, underUninstallProtection.matchKind)
+
+        val whenNoStrictLock = AntiTamperClassifier.classify(
+            windows = dateTimeScreen,
+            isStrictModeActive = false,
+            isUninstallProtected = false
+        )
+        assertFalse(whenNoStrictLock.shouldBlock)
+
+        // Regular Settings screens (e.g. Wi-Fi / Display) remain reachable in Allowlist Mode
+        val wifiScreen = listOf(
+            TamperWindowSnapshot(
+                packageName = "com.android.settings",
+                className = "com.android.settings.SubSettings",
+                texts = listOf("Internet", "Wi-Fi", "Saved networks", "Network preferences")
+            )
+        )
+        assertFalse(
+            AntiTamperClassifier.classify(
+                windows = wifiScreen,
+                isStrictModeActive = true,
+                isUninstallProtected = true
+            ).shouldBlock
+        )
+
+        // "Activate device admin app?" must still never be blocked
+        val activateAdmin = listOf(
+            TamperWindowSnapshot(
+                packageName = "com.android.settings",
+                className = "com.android.settings.applications.specialaccess.deviceadmin.DeviceAdminAdd",
+                texts = listOf("Activate device admin app?", "Freewill", "Activate this device admin app", "Cancel")
+            )
+        )
+        assertFalse(
+            AntiTamperClassifier.classify(
+                windows = activateAdmin,
+                isStrictModeActive = true,
+                isUninstallProtected = true
+            ).shouldBlock
+        )
+    }
 }

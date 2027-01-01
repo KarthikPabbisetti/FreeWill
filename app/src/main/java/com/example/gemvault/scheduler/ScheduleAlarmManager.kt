@@ -23,11 +23,14 @@ import androidx.work.WorkerParameters
 import com.example.gemvault.DetoxTimerManager
 import com.example.gemvault.MainActivity
 import com.example.gemvault.R
+import com.example.gemvault.data.local.DirectBootLockMath
+import com.example.gemvault.data.local.DirectBootLockSnapshot
 import com.example.gemvault.data.local.DirectBootLockStore
 import com.example.gemvault.data.local.DirectBootReadResult
 import com.example.gemvault.data.local.GemVaultDatabase
 import com.example.gemvault.data.local.LockOwnerKey
 import com.example.gemvault.data.local.LockTerminalReason
+import com.example.gemvault.data.local.ReconciledDirectBootLock
 import com.example.gemvault.data.local.StrictLockMutationCoordinator
 import com.example.gemvault.data.local.StrictLockRecoveryRepository
 import com.example.gemvault.data.local.StreakCalculator
@@ -416,6 +419,29 @@ object ScheduleAlarmManager {
             .getSharedPreferences(PREFS_SCHEDULE_SIDE_EFFECTS, Context.MODE_PRIVATE)
             .getBoolean(KEY_SCHEDULE_DND_OWNED, false)
 
+    internal fun reconcileExistingStrictScheduleLock(
+        existingLock: DirectBootLockSnapshot?,
+        schedule: ScheduleEntity,
+        nowElapsedMs: Long,
+        nowWallMs: Long,
+        bootCount: Int,
+        isWallClockTrusted: Boolean = true
+    ): ReconciledDirectBootLock? {
+        if (!schedule.isEnabled || !schedule.isStrict || existingLock == null) return null
+        val reconciled = DirectBootLockMath.reconcile(
+            lock = existingLock,
+            currentElapsedMs = nowElapsedMs,
+            nowWallMs = nowWallMs,
+            currentBootCount = bootCount,
+            isWallClockTrusted = isWallClockTrusted
+        )
+        return if (reconciled.isActive && reconciled.remainingMs > 0L && reconciled.updated != null) {
+            reconciled
+        } else {
+            null
+        }
+    }
+
     suspend fun reconcileActiveScheduleStatuses(context: Context) {
         val appContext = context.applicationContext
         val db = GemVaultDatabase.getInstance(appContext)
@@ -430,6 +456,7 @@ object ScheduleAlarmManager {
         val nowMs = System.currentTimeMillis()
         val nowElapsed = SystemClock.elapsedRealtime()
         val bootCount = DetoxTimerManager.getCurrentBootCount(appContext)
+        val isWallClockTrusted = DirectBootLockStore.isSystemWallClockTrusted(appContext, nowMs)
         var anyActiveScheduleRequestsDnd = false
 
         val lockRepository = StrictLockRecoveryRepository.getInstance(appContext)
@@ -438,6 +465,12 @@ object ScheduleAlarmManager {
                 val isWindowActive = isScheduleWindowActiveNow(schedule, now)
                 val lockId = "schedule_${schedule.id}"
                 val extraPolicy = schedulePolicies[schedule.id]
+                val owner = LockOwnerKey(
+                    lockId = lockId,
+                    sourceType = "SCHEDULE",
+                    sourceId = schedule.id.toString()
+                )
+                val existingDeLock = lockRepository.findActiveLockForOwnerLocked(owner)
 
                 if (isWindowActive) {
                     val effectiveSchedule = if (schedule.status != ScheduleStatus.ACTIVE) {
@@ -464,6 +497,23 @@ object ScheduleAlarmManager {
                     }
                     val needsLock = effectiveSchedule.isStrict
                     if (needsLock) {
+                        val existingActiveMonotonic = reconcileExistingStrictScheduleLock(
+                            existingLock = existingDeLock,
+                            schedule = effectiveSchedule,
+                            nowElapsedMs = nowElapsed,
+                            nowWallMs = nowMs,
+                            bootCount = bootCount,
+                            isWallClockTrusted = isWallClockTrusted
+                        )
+                        if (existingActiveMonotonic != null && existingActiveMonotonic.updated != null) {
+                            // Keep existing monotonic duration intact so wall-clock jumps inside
+                            // the window cannot shorten the active strict lock.
+                            val updatedSnap = existingActiveMonotonic.updated
+                            if (updatedSnap != existingDeLock) {
+                                runCatching { DirectBootLockStore.upsertActiveAtomic(appContext, updatedSnap) }
+                            }
+                            continue
+                        }
                         val window = ScheduleTriggerCalculator.computeUpcomingWindow(effectiveSchedule, now)
                         val remainingMs = activeRemainingMs(window, nowMs)
                         if (window == null || remainingMs == null) {
@@ -510,6 +560,28 @@ object ScheduleAlarmManager {
                         )
                     }
                 } else {
+                    val existingActiveMonotonic = reconcileExistingStrictScheduleLock(
+                        existingLock = existingDeLock,
+                        schedule = schedule,
+                        nowElapsedMs = nowElapsed,
+                        nowWallMs = nowMs,
+                        bootCount = bootCount,
+                        isWallClockTrusted = isWallClockTrusted
+                    )
+                    if (existingActiveMonotonic != null && existingActiveMonotonic.updated != null) {
+                        // Wall-clock or timezone shifted outside the schedule window while
+                        // monotonic lock duration remains: keep strict schedule active and do NOT
+                        // complete the schedule or write a terminal tombstone.
+                        if (extraPolicy?.blockNotifications == true) {
+                            anyActiveScheduleRequestsDnd = true
+                        }
+                        val updatedSnap = existingActiveMonotonic.updated
+                        if (updatedSnap != existingDeLock) {
+                            runCatching { DirectBootLockStore.upsertActiveAtomic(appContext, updatedSnap) }
+                        }
+                        continue
+                    }
+
                     val snoozed = schedule.snoozedUntilMs?.let { it > nowMs } == true
                     val completed = if (schedule.status == ScheduleStatus.ACTIVE && schedule.isEnabled && !snoozed) {
                         completeScheduleInTransaction(

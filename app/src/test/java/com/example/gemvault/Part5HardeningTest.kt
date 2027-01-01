@@ -3,9 +3,13 @@ package com.example.gemvault
 import android.content.Context
 import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
+import com.example.gemvault.data.local.DirectBootLockDocument
 import com.example.gemvault.data.local.DirectBootLockMath
 import com.example.gemvault.data.local.DirectBootLockSnapshot
 import com.example.gemvault.data.local.DirectBootLockStore
+import com.example.gemvault.data.local.DirectBootReadResult
+import com.example.gemvault.data.local.RecoveryInputs
+import com.example.gemvault.data.local.StrictLockRecoveryDecisionEngine
 import com.example.gemvault.data.local.entity.ScheduleEntity
 import com.example.gemvault.data.local.entity.StrictLockStateEntity
 import com.example.gemvault.data.local.model.ScheduleType
@@ -181,5 +185,106 @@ class Part5HardeningTest {
 
         DirectBootLockStore.clearForTest(context)
         assertFalse(DirectBootLockStore.hasActiveStrictLock(context))
+    }
+
+    @Test
+    fun clockTamper_backwardTimeSetPlusReboot_preservesStrictLockAndZerosRebootCredit() {
+        val startWall = 1_700_000_000_000L
+        val twoHoursMs = 2L * 3_600_000L
+        val initialLock = DirectBootLockSnapshot(
+            lockId = "active_focus_session",
+            sourceType = "FOCUS_SESSION",
+            sourceId = "1",
+            startWallMs = startWall,
+            startElapsedRealtimeMs = 10_000L,
+            lastKnownElapsedRealtimeMs = 10_000L,
+            lastKnownWallMs = startWall,
+            durationMs = twoHoursMs,
+            bootCountAtStart = 5,
+            accumulatedPreRebootMs = 0L,
+            hideHomeScreen = true,
+            uninstallProtected = true,
+            instanceId = "focus-1-$startWall"
+        )
+
+        // 1) 10s into 2h lock, backward TIME_SET (-6h) hits non-reboot reconcile:
+        val afterBackwardTimeSet = DirectBootLockMath.reconcile(
+            lock = initialLock,
+            currentElapsedMs = 20_000L,
+            nowWallMs = startWall - 6L * 3_600_000L,
+            currentBootCount = 5
+        )
+        assertTrue(afterBackwardTimeSet.isActive)
+        val tamperedSnap = afterBackwardTimeSet.updated!!
+        assertTrue("Expected clockTampered flag to be set", tamperedSnap.clockTampered)
+        assertEquals(
+            "lastKnownWallMs must retain monotonic-projected anchor, not tampered wall time",
+            startWall + 10_000L,
+            tamperedSnap.lastKnownWallMs
+        )
+
+        // 2) 20s later, reboot (bootCount 5 -> 6) with real time restored (startWall + 30s):
+        val plan = StrictLockRecoveryDecisionEngine.decide(
+            RecoveryInputs(
+                deRead = DirectBootReadResult.Valid(
+                    DirectBootLockDocument(1L, listOf(tamperedSnap), emptyList())
+                ),
+                roomLocks = emptyList(),
+                ceUnlocked = true,
+                ceReadSucceeded = true,
+                activeFocusOwners = mapOf(1L to startWall),
+                nowWallMs = startWall + 30_000L,
+                nowElapsedRealtimeMs = 5_000L,
+                currentBootCount = 6,
+                isWallClockTrusted = true
+            )
+        )
+        assertEquals("Lock must remain active after backward TIME_SET + reboot", 1, plan.effectiveLocks.size)
+        assertTrue("Must not record EXPIRED tombstone", plan.deTerminalsToRecord.isEmpty())
+        assertEquals(10_000L, plan.effectiveLocks.single().accumulatedPreRebootMs)
+    }
+
+    @Test
+    fun untrustedDirectForwardReboot_grantsZeroCredit_whileTrustedNormalRebootCreditsNormally() {
+        val startWall = 1_700_000_000_000L
+        val twoHoursMs = 2L * 3_600_000L
+        val initialLock = DirectBootLockSnapshot(
+            lockId = "active_focus_session",
+            sourceType = "FOCUS_SESSION",
+            sourceId = "2",
+            startWallMs = startWall,
+            startElapsedRealtimeMs = 10_000L,
+            lastKnownElapsedRealtimeMs = 70_000L, // 60s elapsed pre-reboot
+            lastKnownWallMs = startWall + 60_000L,
+            durationMs = twoHoursMs,
+            bootCountAtStart = 5,
+            accumulatedPreRebootMs = 0L,
+            uninstallProtected = true,
+            instanceId = "focus-2-$startWall"
+        )
+
+        // Direct +6h reboot with untrusted manual clock (AUTO_TIME = 0)
+        val untrustedReboot = DirectBootLockMath.reconcile(
+            lock = initialLock,
+            currentElapsedMs = 5_000L,
+            nowWallMs = initialLock.lastKnownWallMs + 6L * 3_600_000L,
+            currentBootCount = 6,
+            isWallClockTrusted = false
+        )
+        assertTrue("Untrusted +6h reboot must NOT expire 2h lock", untrustedReboot.isActive)
+        assertEquals(twoHoursMs - 60_000L, untrustedReboot.remainingMs)
+        assertEquals(60_000L, untrustedReboot.updated!!.accumulatedPreRebootMs)
+
+        // Normal trusted reboot lasting 5 minutes credits elapsed + 5m with no tamper flag
+        val trustedNormalReboot = DirectBootLockMath.reconcile(
+            lock = initialLock,
+            currentElapsedMs = 5_000L,
+            nowWallMs = initialLock.lastKnownWallMs + 5 * 60_000L,
+            currentBootCount = 6,
+            isWallClockTrusted = true
+        )
+        assertTrue(trustedNormalReboot.isActive)
+        assertFalse("Legitimate reboot must not flag clockTampered", trustedNormalReboot.updated!!.clockTampered)
+        assertEquals(twoHoursMs - 6 * 60_000L, trustedNormalReboot.remainingMs)
     }
 }
