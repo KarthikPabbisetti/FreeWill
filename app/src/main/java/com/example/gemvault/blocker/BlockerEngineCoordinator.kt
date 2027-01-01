@@ -203,12 +203,14 @@ class BlockerEngineCoordinator private constructor(
             uninstallProtected = uninstallProtected
         )
 
-    private fun activeStrictLocks(): List<StrictLockStateEntity> {
+    fun snapshotActiveStrictLocks(
+        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
+        nowWallMs: Long = System.currentTimeMillis(),
+        bootCount: Int? = null
+    ): List<StrictLockStateEntity> {
         val currentLocks = snapshot.strictLocks
         if (currentLocks.isEmpty()) return emptyList()
-        val nowElapsed = SystemClock.elapsedRealtime()
-        val nowWall = System.currentTimeMillis()
-        val bootCount = DetoxTimerManager.getCurrentBootCount(appContext)
+        val resolvedBootCount = bootCount ?: DetoxTimerManager.getCurrentBootCount(appContext)
         val directBootById = DirectBootLockStore.loadAll(appContext).associateBy { it.lockId }
         val active = ArrayList<StrictLockStateEntity>(currentLocks.size)
         for (entity in currentLocks) {
@@ -221,7 +223,7 @@ class BlockerEngineCoordinator private constructor(
             } else {
                 entity.toDirectBootSnapshot()
             }
-            if (DirectBootLockMath.reconcile(candidateSnap, nowElapsed, nowWall, bootCount).isActive) {
+            if (DirectBootLockMath.reconcile(candidateSnap, nowElapsedMs, nowWallMs, resolvedBootCount).isActive) {
                 active.add(entity)
             }
         }
@@ -231,7 +233,8 @@ class BlockerEngineCoordinator private constructor(
     fun isStrictModeActive(
         ytDetoxState: DetoxTimerManager.TimerState,
         igDetoxState: DetoxTimerManager.TimerState,
-        storage: DetoxTimerManager.TimerStorage
+        storage: DetoxTimerManager.TimerStorage,
+        activeLocks: List<StrictLockStateEntity>? = null
     ): Boolean {
         val ytStrict = ytDetoxState.isActive &&
             DetoxTimerManager.isStrictModeEnabled(storage, DetoxTimerManager.Platform.YOUTUBE) &&
@@ -245,7 +248,8 @@ class BlockerEngineCoordinator private constructor(
             return true
         }
 
-        if (activeStrictLocks().any { it.blockSplitScreen || it.blockFloatingWindow }) return true
+        val resolvedLocks = activeLocks ?: snapshotActiveStrictLocks()
+        if (resolvedLocks.any { it.blockSplitScreen || it.blockFloatingWindow }) return true
 
         val now = LocalDateTime.now()
         return snapshot.schedules.any {
@@ -255,7 +259,8 @@ class BlockerEngineCoordinator private constructor(
 
     fun isUninstallProtectedNow(
         ytDetoxStrict: Boolean,
-        igDetoxStrict: Boolean
+        igDetoxStrict: Boolean,
+        activeLocks: List<StrictLockStateEntity>? = null
     ): Boolean {
         if (ytDetoxStrict || igDetoxStrict) return true
         if (snapshot.prefs.strictBlockUninstall) return true
@@ -265,7 +270,8 @@ class BlockerEngineCoordinator private constructor(
         ) {
             return true
         }
-        return activeStrictLocks().any { it.uninstallProtected }
+        val resolvedLocks = activeLocks ?: snapshotActiveStrictLocks()
+        return resolvedLocks.any { it.uninstallProtected }
     }
 
     /**
@@ -295,32 +301,40 @@ class BlockerEngineCoordinator private constructor(
         return false
     }
 
-    fun isSplitScreenBlockedNow(): Boolean {
+    fun isSplitScreenBlockedNow(
+        activeLocks: List<StrictLockStateEntity>? = null
+    ): Boolean {
         if (!snapshot.isInitialized) {
             return DirectBootLockStore.evaluateActiveLocks(appContext).any { it.blockSplitScreen } ||
                 getActiveFocusState()?.config?.ultraFocus?.strictMode == true
         }
         if (snapshot.prefs.strictBlockSplitScreen) return true
-        if (activeStrictLocks().any { it.blockSplitScreen }) return true
+        val resolvedLocks = activeLocks ?: snapshotActiveStrictLocks()
+        if (resolvedLocks.any { it.blockSplitScreen }) return true
         return getActiveFocusState()?.config?.ultraFocus?.strictMode == true
     }
 
-    fun isFloatingWindowBlockedNow(): Boolean {
+    fun isFloatingWindowBlockedNow(
+        activeLocks: List<StrictLockStateEntity>? = null
+    ): Boolean {
         if (!snapshot.isInitialized) {
             return DirectBootLockStore.evaluateActiveLocks(appContext).any { it.blockFloatingWindow } ||
                 getActiveFocusState()?.config?.ultraFocus?.strictMode == true
         }
         if (snapshot.prefs.strictBlockFloatingWindow) return true
-        if (activeStrictLocks().any { it.blockFloatingWindow }) return true
+        val resolvedLocks = activeLocks ?: snapshotActiveStrictLocks()
+        if (resolvedLocks.any { it.blockFloatingWindow }) return true
         return getActiveFocusState()?.config?.ultraFocus?.strictMode == true
     }
 
     fun isYouTubeStudyModeActive(): Boolean = false
 
-    fun isHideHomeScreenActive(): Boolean {
+    fun isHideHomeScreenActive(
+        activeLocks: List<StrictLockStateEntity>? = null
+    ): Boolean {
         val activeFocus = getActiveFocusState()
         val locks = if (snapshot.isInitialized) {
-            activeStrictLocks()
+            activeLocks ?: snapshotActiveStrictLocks()
         } else {
             return (activeFocus != null && !activeFocus.isBreakActive && activeFocus.config.ultraFocus.blockHomeScreen) ||
                 DirectBootLockStore.evaluateActiveLocks(appContext).any { it.hideHomeScreen }
