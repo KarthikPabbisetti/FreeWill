@@ -1,5 +1,6 @@
 package com.example.gemvault
 
+import android.content.Intent
 import com.example.gemvault.DetoxTimerManager.Platform
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,6 +13,8 @@ class DetoxTimerManagerTest {
         private val longs = mutableMapOf<String, Long>()
         private val ints = mutableMapOf<String, Int>()
         private val booleans = mutableMapOf<String, Boolean>()
+        var checkpointWriteCount: Int = 0
+            private set
 
         override fun getLong(key: String, defaultValue: Long): Long = longs[key] ?: defaultValue
         override fun getInt(key: String, defaultValue: Int): Int = ints[key] ?: defaultValue
@@ -47,6 +50,7 @@ class DetoxTimerManagerTest {
             bootCountKey: String,
             bootCount: Int
         ) {
+            checkpointWriteCount += 1
             longs[lastKnownElapsedKey] = lastKnownElapsed
             if (bootCount >= 0) {
                 ints[bootCountKey] = bootCount
@@ -141,5 +145,82 @@ class DetoxTimerManagerTest {
         storage.setBoolean(DetoxTimerManager.PREF_YT_STRICT_MODE, true)
         assertTrue(DetoxTimerManager.isStrictModeEnabled(storage, Platform.YOUTUBE))
         assertFalse(DetoxTimerManager.isStrictModeEnabled(storage, Platform.INSTAGRAM))
+    }
+
+    @Test
+    fun tickCountdown_performsZeroSystemIpcWhileActiveAndRefreshesOnExpiration() {
+        val storage = InMemoryStorage()
+        storage.setBoolean(DetoxTimerManager.PREF_YT_STRICT_MODE, true)
+
+        var elapsedNow = 100_000L
+        var bootCountCalls = 0
+        var accessibilityCalls = 0
+        var deviceAdminCalls = 0
+        val strictStateUpdates = mutableListOf<Boolean>()
+
+        // Start a 10-second YouTube detox timer before constructing the controller
+        assertTrue(
+            DetoxTimerManager.startTimer(
+                storage = storage,
+                platform = Platform.YOUTUBE,
+                durationMillis = 10_000L,
+                currentElapsed = elapsedNow,
+                bootCount = 7
+            )
+        )
+
+        val controller = DetoxShieldController(
+            storage = storage,
+            setStrictPref = { platform, enabled -> storage.setBoolean(platform.strictModeKey, enabled) },
+            elapsedRealtimeProvider = { elapsedNow },
+            bootCountProvider = {
+                bootCountCalls += 1
+                7
+            },
+            accessibilityEnabledProvider = {
+                accessibilityCalls += 1
+                true
+            },
+            deviceAdminActiveProvider = {
+                deviceAdminCalls += 1
+                true
+            },
+            isFocusOwnedYoutubeDetoxProvider = { false },
+            updateCachedDetoxStrictState = { active -> strictStateUpdates.add(active) },
+            deviceAdminIntentProvider = { Intent() }
+        )
+
+        // Initial init { refresh() } invokes each provider once and sets strict state true
+        assertEquals(1, bootCountCalls)
+        assertEquals(1, accessibilityCalls)
+        assertEquals(1, deviceAdminCalls)
+        assertEquals(listOf(true), strictStateUpdates)
+        val checkpointsAfterInit = storage.checkpointWriteCount
+
+        // Advance 9 one-second countdown ticks while timer remains active
+        for (sec in 1..9) {
+            elapsedNow += 1_000L
+            controller.tickCountdown()
+            assertTrue(controller.uiState.value.ytState.isActive)
+            assertEquals((10 - sec) * 1_000L, controller.uiState.value.ytState.remainingMillis)
+        }
+
+        // Zero additional Binder IPCs or SharedPreferences checkpoint writes during active countdown
+        assertEquals(1, bootCountCalls)
+        assertEquals(1, accessibilityCalls)
+        assertEquals(1, deviceAdminCalls)
+        assertEquals(checkpointsAfterInit, storage.checkpointWriteCount)
+        assertEquals(listOf(true), strictStateUpdates)
+
+        // Advance 1 more second -> timer expires -> tickCountdown() triggers full refresh() once
+        elapsedNow += 1_000L
+        controller.tickCountdown()
+
+        assertFalse(controller.uiState.value.ytState.isActive)
+        assertEquals(0L, controller.uiState.value.ytState.remainingMillis)
+        assertEquals(2, bootCountCalls)
+        assertEquals(2, accessibilityCalls)
+        assertEquals(2, deviceAdminCalls)
+        assertEquals(listOf(true, false), strictStateUpdates)
     }
 }

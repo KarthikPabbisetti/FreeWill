@@ -52,6 +52,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.gemvault.DetoxShieldUiState
 import com.example.gemvault.DetoxTimerManager.Platform
 import com.example.gemvault.data.local.entity.AppCategoryEntity
 import com.example.gemvault.data.local.entity.DailyUsageSnapshotEntity
@@ -65,8 +67,9 @@ import com.example.gemvault.focus.InstalledAppItem
 import com.example.gemvault.ui.GemVaultAppUiState
 import com.example.gemvault.ui.common.formatCompactDurationMs
 import com.example.gemvault.ui.common.formatCompactMinutes
-import com.example.gemvault.ui.common.resolveAppDisplayName
+import com.example.gemvault.ui.common.formatFallbackAppLabel
 import com.example.gemvault.ui.theme.GemVaultTheme
+import kotlinx.coroutines.flow.StateFlow
 import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -167,6 +170,7 @@ internal fun buildDynamicAppLimitSuggestions(
 @Composable
 fun BlocksScreen(
     uiState: GemVaultAppUiState,
+    detoxCountdownState: StateFlow<DetoxShieldUiState>? = null,
     onOpenAccessibilitySettings: () -> Unit,
     onSetDetoxStrictMode: (Platform, Boolean) -> Unit,
     onStartDetoxTimer: (Platform, Long) -> Unit,
@@ -213,6 +217,9 @@ fun BlocksScreen(
     }
     val todayUsageByPkg = remember(uiState.todayUsageSnapshots) {
         uiState.todayUsageSnapshots.associateBy({ it.packageName }, { it.foregroundMs })
+    }
+    val installedLabelByPkg = remember(uiState.installedApps) {
+        uiState.installedApps.associate { it.packageName to it.label }
     }
     val starterSuggestions = if (uiState.appLimits.isEmpty()) {
         remember(
@@ -419,9 +426,9 @@ fun BlocksScreen(
             } else {
                 items(uiState.appLimits, key = { it.packageName }) { rawLimit ->
                     val limit = DailyLimitResetHelper.reconcileAppLimit(rawLimit, today)
-                    val appName = uiState.installedApps
-                        .firstOrNull { it.packageName == limit.packageName }?.label
-                        ?: resolveAppDisplayName(context, limit.packageName)
+                    val appName = uiState.appMetadataIndex[limit.packageName]?.label
+                        ?: installedLabelByPkg[limit.packageName]
+                        ?: formatFallbackAppLabel(limit.packageName)
                     val budgetMins = (limit.dailyBudgetMs / 60_000L).toInt().coerceIn(5, 720)
                     val usedTodayMs = todayUsageByPkg[limit.packageName] ?: 0L
                     val policy = prefs.appLimitPolicies[limit.packageName]
@@ -593,14 +600,19 @@ fun BlocksScreen(
     }
 
     activeShortFormPlatform?.let { platform ->
+        val liveDetox = if (detoxCountdownState != null) {
+            detoxCountdownState.collectAsStateWithLifecycle().value
+        } else {
+            detox
+        }
         val detoxTimer = when (platform) {
-            ShortFormPlatform.YT_SHORTS -> detox.ytState
-            ShortFormPlatform.IG_REELS -> detox.igState
+            ShortFormPlatform.YT_SHORTS -> liveDetox.ytState
+            ShortFormPlatform.IG_REELS -> liveDetox.igState
             else -> null
         }
         val detoxStrict = when (platform) {
-            ShortFormPlatform.YT_SHORTS -> detox.ytStrictEnabled
-            ShortFormPlatform.IG_REELS -> detox.igStrictEnabled
+            ShortFormPlatform.YT_SHORTS -> liveDetox.ytStrictEnabled
+            ShortFormPlatform.IG_REELS -> liveDetox.igStrictEnabled
             else -> false
         }
         ShortFormConfigSheet(

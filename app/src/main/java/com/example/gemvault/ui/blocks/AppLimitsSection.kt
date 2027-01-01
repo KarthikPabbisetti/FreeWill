@@ -70,7 +70,7 @@ import com.example.gemvault.ui.GemVaultAppUiState
 import com.example.gemvault.ui.common.AppIconBadge
 import com.example.gemvault.ui.common.formatCompactDurationMs
 import com.example.gemvault.ui.common.formatCompactMinutes
-import com.example.gemvault.ui.common.resolveAppDisplayName
+import com.example.gemvault.ui.common.formatFallbackAppLabel
 import com.example.gemvault.ui.theme.GemVaultPalette
 import com.example.gemvault.ui.theme.GemVaultTheme
 import java.time.LocalDate
@@ -263,30 +263,27 @@ fun SelectAppForLimitSheet(
         uiState.todayUsageSnapshots.associateBy({ it.packageName }, { it.foregroundMs })
     }
 
-    val candidates = remember(
+    val allCandidates = remember(
         uiState.installedApps,
         uiState.todayUsageSnapshots,
         uiState.appCategories,
+        uiState.appMetadataIndex,
         limitsByPkg,
-        query
+        todayUsageByPkg
     ) {
+        val installedLabelByPkg = uiState.installedApps.associate { it.packageName to it.label }
         val allPkgs = LinkedHashSet<String>()
         uiState.todayUsageSnapshots.forEach { allPkgs.add(it.packageName) }
         uiState.installedApps.forEach { allPkgs.add(it.packageName) }
-        val q = query.trim().lowercase(Locale.ROOT)
 
         allPkgs.mapNotNull { pkg ->
             val cat = uiState.appCategories[pkg]
             if (AppCategoryClassifier.isAlwaysAllowed(pkg, cat)) return@mapNotNull null
-            val label = uiState.installedApps.firstOrNull { it.packageName == pkg }?.label
-                ?: resolveAppDisplayName(context, pkg)
-            val bucket = AppCategoryClassifier.resolveBucket(pkg, uiState.appCategories, context)
-            if (q.isNotEmpty() &&
-                !label.lowercase(Locale.ROOT).contains(q) &&
-                !pkg.lowercase(Locale.ROOT).contains(q)
-            ) {
-                return@mapNotNull null
-            }
+            val indexed = uiState.appMetadataIndex[pkg]
+            val label = indexed?.label ?: installedLabelByPkg[pkg] ?: formatFallbackAppLabel(pkg)
+            val bucket = cat?.bucket
+                ?: indexed?.bucket
+                ?: AppCategoryClassifier.resolveBucketFromCategory(pkg, uiState.appCategories)
             LimitCandidateApp(
                 packageName = pkg,
                 label = label,
@@ -305,6 +302,18 @@ fun SelectAppForLimitSheet(
                 .thenByDescending { it.todayUsageMs }
                 .thenBy { it.label.lowercase(Locale.ROOT) }
         )
+    }
+
+    val candidates = remember(allCandidates, query) {
+        val q = query.trim().lowercase(Locale.ROOT)
+        if (q.isEmpty()) {
+            allCandidates
+        } else {
+            allCandidates.filter { candidate ->
+                candidate.label.lowercase(Locale.ROOT).contains(q) ||
+                    candidate.packageName.lowercase(Locale.ROOT).contains(q)
+            }
+        }
     }
 
     ModalBottomSheet(

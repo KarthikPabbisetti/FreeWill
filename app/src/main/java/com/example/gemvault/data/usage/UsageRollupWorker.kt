@@ -50,27 +50,61 @@ class UsageRollupWorker(
             if (!UsageStatsStitcher.hasUsageAccess(context)) return@withContext
 
             val categories = db.appCategoryDao().observeAll().first().associateBy { it.packageName }
-            val usageDao = db.dailyUsageSnapshotDao()
             val zoneId = ZoneId.systemDefault()
             val nowInstant = Instant.now()
             val nowMs = nowInstant.toEpochMilli()
             val today = nowInstant.atZone(zoneId).toLocalDate()
 
-            for (offset in daysBack downTo 0) {
+            syncRecentDaysToRoomInternal(
+                usageDao = db.dailyUsageSnapshotDao(),
+                daysBack = daysBack,
+                today = today,
+                nowMs = nowMs,
+                queryDay = { day ->
+                    UsageStatsStitcher.queryAndStitchForDay(
+                        context = context,
+                        day = day,
+                        nowMs = nowMs,
+                        zoneId = zoneId
+                    )
+                },
+                resolveBucket = { pkg ->
+                    AppCategoryClassifier.resolveBucket(pkg, categories, context)
+                }
+            )
+        }
+
+        internal suspend fun syncRecentDaysToRoomInternal(
+            usageDao: com.example.gemvault.data.local.dao.DailyUsageSnapshotDao,
+            daysBack: Int,
+            today: java.time.LocalDate,
+            nowMs: Long,
+            queryDay: (java.time.LocalDate) -> Map<String, StitchedPackageUsage>,
+            resolveBucket: (String) -> com.example.gemvault.data.local.model.AppBucket
+        ) {
+            val safeDaysBack = daysBack.coerceAtLeast(0)
+            val startDayKey = today.minusDays(safeDaysBack.toLong()).toString()
+            val endDayKey = today.toString()
+
+            val existingByDayAndPkg = usageDao.getBetweenDays(startDayKey, endDayKey)
+                .groupBy { it.dayKey }
+                .mapValues { (_, list) -> list.associateBy { it.packageName } }
+
+            val bucketCache = HashMap<String, com.example.gemvault.data.local.model.AppBucket>()
+            val allEntities = ArrayList<DailyUsageSnapshotEntity>()
+
+            for (offset in safeDaysBack downTo 0) {
                 val day = today.minusDays(offset.toLong())
                 val dayKey = day.toString()
-                val stitched = UsageStatsStitcher.queryAndStitchForDay(
-                    context = context,
-                    day = day,
-                    nowMs = nowMs,
-                    zoneId = zoneId
-                )
+                val stitched = queryDay(day)
                 if (stitched.isEmpty()) continue
 
-                val existingMap = usageDao.observeForDay(dayKey).first().associateBy { it.packageName }
-                val entities = stitched.values.map { item ->
+                val existingMap = existingByDayAndPkg[dayKey].orEmpty()
+                for (item in stitched.values) {
                     val existing = existingMap[item.packageName]
-                    val bucket = AppCategoryClassifier.resolveBucket(item.packageName, categories, context)
+                    val bucket = bucketCache.getOrPut(item.packageName) {
+                        resolveBucket(item.packageName)
+                    }
                     val preservedForegroundMs = if (offset >= 1 && existing != null) {
                         maxOf(item.foregroundMs, existing.foregroundMs)
                     } else {
@@ -81,17 +115,22 @@ class UsageRollupWorker(
                     } else {
                         item.launchCount
                     }
-                    DailyUsageSnapshotEntity(
-                        dayKey = dayKey,
-                        packageName = item.packageName,
-                        foregroundMs = preservedForegroundMs,
-                        launchCount = preservedLaunches,
-                        blockedAttemptCount = existing?.blockedAttemptCount ?: 0,
-                        bucketSnapshot = bucket,
-                        lastSyncedMs = nowMs
+                    allEntities.add(
+                        DailyUsageSnapshotEntity(
+                            dayKey = dayKey,
+                            packageName = item.packageName,
+                            foregroundMs = preservedForegroundMs,
+                            launchCount = preservedLaunches,
+                            blockedAttemptCount = existing?.blockedAttemptCount ?: 0,
+                            bucketSnapshot = bucket,
+                            lastSyncedMs = nowMs
+                        )
                     )
                 }
-                usageDao.upsertAllUsagePreservingBlockedAttempts(entities)
+            }
+
+            if (allEntities.isNotEmpty()) {
+                usageDao.upsertAllUsagePreservingBlockedAttempts(allEntities)
             }
         }
 

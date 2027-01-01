@@ -11,7 +11,8 @@ import kotlinx.coroutines.withContext
 data class InstalledAppItem(
     val packageName: String,
     val label: String,
-    val isCommonDistraction: Boolean
+    val isCommonDistraction: Boolean,
+    val category: Int = ApplicationInfo.CATEGORY_UNDEFINED
 )
 
 /**
@@ -68,7 +69,8 @@ object InstalledAppsProvider {
                     InstalledAppItem(
                         packageName = pkg,
                         label = label,
-                        isCommonDistraction = pkg in COMMON_DISTRACTING_PACKAGES
+                        isCommonDistraction = pkg in COMMON_DISTRACTING_PACKAGES,
+                        category = appInfo.category
                     )
                 }
                 .distinctBy { it.packageName }

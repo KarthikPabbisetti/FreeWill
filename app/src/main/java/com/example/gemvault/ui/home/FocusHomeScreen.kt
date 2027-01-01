@@ -67,9 +67,11 @@ import androidx.compose.ui.unit.dp
 import com.example.gemvault.data.local.ThemeAppearanceMode
 import com.example.gemvault.data.local.UserPreferencesRepository
 import com.example.gemvault.data.local.entity.ScheduleEntity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.gemvault.data.local.model.ScheduleType
 import com.example.gemvault.data.local.model.ShortFormPlatform
 import com.example.gemvault.focus.AmbientTrack
+import com.example.gemvault.focus.FocusRuntimeState
 import com.example.gemvault.focus.FocusSessionConfig
 import com.example.gemvault.focus.StartFocusLauncherState
 import com.example.gemvault.ui.GemVaultAppUiState
@@ -87,6 +89,7 @@ import com.example.gemvault.ui.theme.GemVaultPrimaryPillButton
 import com.example.gemvault.ui.theme.GemVaultSegmentedPillRow
 import com.example.gemvault.ui.theme.GemVaultTheme
 import com.example.gemvault.ui.theme.obsidianForestGlow
+import kotlinx.coroutines.flow.StateFlow
 
 private data class HomeSuggestedSchedule(
     val title: String,
@@ -145,6 +148,7 @@ private val HOME_SUGGESTED_SCHEDULES = listOf(
 @Composable
 fun FocusHomeScreen(
     uiState: GemVaultAppUiState,
+    focusRuntimeState: StateFlow<FocusRuntimeState?>? = null,
     onNavigateToInsights: () -> Unit,
     onOpenScreenTimeStats: () -> Unit = onNavigateToInsights,
     onNavigateToSchedule: () -> Unit,
@@ -195,7 +199,6 @@ fun FocusHomeScreen(
         }
     }
 
-    val focusedMinutesToday = (uiState.totalFocusedTodayMs / 60_000L).toInt()
     val goalMinutes = uiState.userPreferences.dailyFocusGoalMinutes
 
     Box(
@@ -225,11 +228,11 @@ fun FocusHomeScreen(
             ) {
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Center Hero Progress Ring
-                FocusGoalHeroRing(
-                    focusedMinutes = focusedMinutesToday,
+                // Center Hero Progress Ring (collects live focus ticks locally when active)
+                LiveFocusGoalHeroRing(
+                    uiState = uiState,
+                    focusRuntimeState = focusRuntimeState,
                     goalMinutes = goalMinutes,
-                    progress = uiState.dailyGoalProgress,
                     onClick = { showGoalEditor = true }
                 )
 
@@ -340,6 +343,28 @@ fun FocusHomeScreen(
             onDismiss = { showFocusLauncher = false }
         )
     }
+}
+
+@Composable
+private fun LiveFocusGoalHeroRing(
+    uiState: GemVaultAppUiState,
+    focusRuntimeState: StateFlow<FocusRuntimeState?>?,
+    goalMinutes: Int,
+    onClick: () -> Unit
+) {
+    val activeRuntime = if (focusRuntimeState != null) {
+        focusRuntimeState.collectAsStateWithLifecycle().value
+    } else {
+        uiState.activeFocusRuntime
+    }
+    val focusedMinutesToday = (uiState.totalFocusedTodayMsWith(activeRuntime) / 60_000L).toInt()
+    val progress = uiState.dailyGoalProgressWith(activeRuntime)
+    FocusGoalHeroRing(
+        focusedMinutes = focusedMinutesToday,
+        goalMinutes = goalMinutes,
+        progress = progress,
+        onClick = onClick
+    )
 }
 
 @Composable

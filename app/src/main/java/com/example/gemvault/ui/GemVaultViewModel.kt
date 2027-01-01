@@ -3,12 +3,16 @@ package com.example.gemvault.ui
 import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.gemvault.DetoxShieldController
+import com.example.gemvault.DetoxShieldUiState
 import com.example.gemvault.DetoxStartOutcome
 import com.example.gemvault.DetoxTimerManager.Platform
 import com.example.gemvault.ShortsBlockerService
@@ -48,6 +52,7 @@ import com.example.gemvault.data.usage.UsageStatsStitcher
 import com.example.gemvault.focus.AmbientTrack
 import com.example.gemvault.focus.FocusEngineCoordinator
 import com.example.gemvault.focus.FocusRecoveryState
+import com.example.gemvault.focus.FocusRuntimeState
 import com.example.gemvault.focus.FocusSessionConfig
 import com.example.gemvault.health.OemDeepLinkTarget
 import com.example.gemvault.health.OemDetector
@@ -68,7 +73,9 @@ import com.example.gemvault.service.AmbientAudioService
 import com.example.gemvault.service.FocusEngineService
 import com.example.gemvault.ui.common.ScheduleDayBits
 import com.example.gemvault.ui.common.defaultMorningStudySchedule
+import com.example.gemvault.ui.common.formatFallbackAppLabel
 import com.example.gemvault.ui.common.isScheduleWindowActiveNow
+import com.example.gemvault.ui.common.resolveAppDisplayName
 import com.example.gemvault.ui.common.selectUpcomingSchedule
 import com.example.gemvault.widget.GemVaultWidgetUpdater
 import kotlinx.coroutines.Dispatchers
@@ -81,9 +88,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -94,6 +103,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
+import java.util.concurrent.ConcurrentHashMap
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class GemVaultViewModel(application: Application) : AndroidViewModel(application) {
@@ -123,6 +133,7 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
     private val scheduleMutations = ScheduleMutationRepository.getInstance(appContext)
 
     private val installedAppsFlow = MutableStateFlow<List<InstalledAppItem>>(emptyList())
+    private val historicalAppMetaCache = ConcurrentHashMap<String, Pair<String, Int>>()
     private val permissionsFlow = MutableStateFlow(readPermissionsSnapshot())
     private val serviceHealthRefreshTrigger = MutableStateFlow(0L)
     private val focusLauncherStateFlow = MutableStateFlow(StartFocusLauncherState())
@@ -130,6 +141,9 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
     private val isSyncingUsageFlow = MutableStateFlow(true)
     @Volatile
     private var lastTodaySyncElapsedMs: Long = 0L
+
+    val focusRuntimeState: StateFlow<FocusRuntimeState?> = focusCoordinator.runtimeState
+    val detoxCountdownState: StateFlow<DetoxShieldUiState> = detoxController.uiState
 
     private val _uiState = MutableStateFlow(GemVaultAppUiState())
     val uiState: StateFlow<GemVaultAppUiState> = _uiState.asStateFlow()
@@ -266,9 +280,17 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
+        val coarseFocusFlow = focusCoordinator.runtimeState
+            .map { rt -> toCoarseFocusState(rt) }
+            .distinctUntilChanged()
+
+        val coarseDetoxFlow = detoxController.uiState
+            .map { state -> toCoarseDetoxState(state) }
+            .distinctUntilChanged()
+
         val runtimeBaseFlow = combine(
-            focusCoordinator.runtimeState,
-            detoxController.uiState,
+            coarseFocusFlow,
+            coarseDetoxFlow,
             strictLockDao.observeAllActive(),
             focusLauncherStateFlow,
             minuteTickFlow
@@ -280,11 +302,21 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
             base.copy(serviceHealth = health)
         }
 
+        val appCategoriesFlow = blocksFlow
+            .map { it.appCategories }
+            .distinctUntilChanged()
+
         viewModelScope.launch {
             todayDateFlow.flatMapLatest { today ->
                 val dayKey = today.toString()
                 val weekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
                 val weekEnd = weekStart.plusDays(6)
+                val recentStart = today.minusDays(35)
+                val rangeStart = minOf(recentStart, weekStart).toString()
+                val rangeEnd = maxOf(today, weekEnd).toString()
+                val weekStartKey = weekStart.toString()
+                val weekEndKey = weekEnd.toString()
+                val recentStartKey = recentStart.toString()
                 val sixtyDaysAgo = today.minusDays(60).toString()
 
                 val coreFlow = combine(
@@ -298,51 +330,73 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 val usageStatsFlow = combine(
-                    dailyUsageDao.observeForDay(dayKey),
-                    dailyUsageDao.observeBetweenDays(weekStart.toString(), weekEnd.toString()),
-                    dailyUsageDao.observeBetweenDays(today.minusDays(35).toString(), dayKey),
-                    dailyUsageDao.observeTotalScreenTimeMsForDay(dayKey),
-                    dailyUsageDao.observeBucketMsForDay(dayKey, AppBucket.PRODUCTIVE),
-                    dailyUsageDao.observeBucketMsForDay(dayKey, AppBucket.DISTRACTING),
-                    dailyUsageDao.observeBucketMsForDay(dayKey, AppBucket.OTHERS),
+                    dailyUsageDao.observeBetweenDays(rangeStart, rangeEnd),
                     isSyncingUsageFlow
-                ) { values ->
-                    @Suppress("UNCHECKED_CAST")
-                    val todayList = values[0] as List<DailyUsageSnapshotEntity>
-                    @Suppress("UNCHECKED_CAST")
-                    val weekList = values[1] as List<DailyUsageSnapshotEntity>
-                    @Suppress("UNCHECKED_CAST")
-                    val recentList = values[2] as List<DailyUsageSnapshotEntity>
-                    val totalMs = values[3] as Long
-                    val prodMs = values[4] as Long
-                    val distMs = values[5] as Long
-                    val otherMs = values[6] as Long
-                    val syncing = values[7] as Boolean
-                    UsageBundle(
-                        todaySnapshots = todayList,
-                        weeklySnapshots = weekList,
-                        recentSnapshots = recentList,
-                        isSyncing = syncing,
-                        summary = ScreenTimeSummary(
-                            totalMs = totalMs,
-                            productiveMs = prodMs,
-                            distractingMs = distMs,
-                            othersMs = otherMs
-                        )
+                ) { allRangeSnapshots, syncing ->
+                    deriveUsageBundle(
+                        allRangeSnapshots = allRangeSnapshots,
+                        todayKey = dayKey,
+                        weekStartKey = weekStartKey,
+                        weekEndKey = weekEndKey,
+                        recentStartKey = recentStartKey,
+                        isSyncing = syncing
                     )
+                }
+
+                val usagePackagesFlow = usageStatsFlow
+                    .map { usage ->
+                        buildSet {
+                            usage.todaySnapshots.forEach { add(it.packageName) }
+                            usage.weeklySnapshots.forEach { add(it.packageName) }
+                            usage.recentSnapshots.forEach { add(it.packageName) }
+                        }
+                    }
+                    .distinctUntilChanged()
+
+                val appMetadataIndexFlow = combine(
+                    installedAppsFlow,
+                    usagePackagesFlow,
+                    appCategoriesFlow
+                ) { installed, usagePackages, appCategories ->
+                    Triple(installed, usagePackages, appCategories)
+                }.mapLatest { (installed, usagePackages, appCategories) ->
+                    withContext(Dispatchers.IO) {
+                        buildAppMetadataIndex(
+                            installedApps = installed,
+                            usagePackages = usagePackages,
+                            appCategories = appCategories,
+                            resolveUncachedPackage = { pkg ->
+                                historicalAppMetaCache.getOrPut(pkg) {
+                                    resolveHistoricalAppMetadata(appContext, pkg)
+                                }
+                            }
+                        )
+                    }
+                }
+
+                val usageAndIndexFlow = combine(usageStatsFlow, appMetadataIndexFlow) { usage, index ->
+                    usage to index
+                }
+
+                val streakBundleFlow = combine(
+                    streakDao.observeRecent(31),
+                    streakDao.observeBestStreak()
+                ) { recentStreaks, bestStreak ->
+                    recentStreaks to bestStreak
                 }
 
                 val historyAndEnvFlow = combine(
                     focusSessionDao.observeRecent(20),
                     focusSessionDao.observeCompletedBetweenDays(sixtyDaysAgo, dayKey),
-                    streakDao.observeAll(),
+                    streakBundleFlow,
                     installedAppsFlow,
                     permissionsFlow
-                ) { sessions, completedHistory, allStreaks, apps, perms ->
+                ) { sessions, completedHistory, streakPair, apps, perms ->
                     HistoryAndEnvBundle(
                         sessions = sessions,
                         completedHistory = completedHistory,
-                        allStreaks = allStreaks,
+                        recentStreaks = streakPair.first,
+                        bestStreak = streakPair.second,
                         installedApps = apps,
                         permissions = perms
                     )
@@ -350,12 +404,13 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
 
                 combine(
                     coreFlow,
-                    usageStatsFlow,
+                    usageAndIndexFlow,
                     blocksFlow,
                     historyAndEnvFlow,
                     runtimeFlow
-                ) { core, usage, blocks, env, runtimeBundle ->
-                    val (runtimeState, detoxState, strictLocks, launcherState, now, serviceHealth) = runtimeBundle
+                ) { core, usageAndIndex, blocks, env, runtimeBundle ->
+                    val (usage, appMetadataIndex) = usageAndIndex
+                    val (coarseFocus, detoxState, strictLocks, launcherState, now, serviceHealth) = runtimeBundle
                     val anyStrictSchedule = core.schedules.any {
                         it.isEnabled && it.isStrict && isScheduleWindowActiveNow(it, now)
                     }
@@ -364,21 +419,23 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
                             detoxState.ytStrictEnabled &&
                             !FocusEngineCoordinator.isFocusOwnedYoutubeDetox(appContext),
                         igStrictActive = detoxState.igState.isActive && detoxState.igStrictEnabled,
-                        runtimeState = runtimeState,
+                        focusStrictActive = coarseFocus.isStrict,
                         strictLocks = strictLocks,
                         anyStrictSchedule = anyStrictSchedule
                     )
                     val latestStreakCount = StreakCalculator.computeEffectiveDisplayStreak(
-                        recordsByDay = env.allStreaks.associateBy { it.dayKey },
+                        recordsByDay = env.recentStreaks.associateBy { it.dayKey },
                         latestRecord = core.latestStreak,
                         today = now.toLocalDate()
                     )
+                    val effectiveBestStreak = maxOf(latestStreakCount, env.bestStreak)
                     GemVaultAppUiState(
                         isLoaded = true,
                         userPreferences = core.prefs,
                         todayDayKey = dayKey,
                         focusedTodayMs = core.focusedTodayMs,
                         currentStreakCount = latestStreakCount,
+                        bestStreakCount = effectiveBestStreak,
                         tags = core.tags,
                         schedules = core.schedules,
                         upcomingSchedule = selectUpcomingSchedule(core.schedules, now),
@@ -388,11 +445,12 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
                         recentUsageSnapshots = usage.recentSnapshots,
                         isSyncingUsage = usage.isSyncing,
                         appCategories = blocks.appCategories,
+                        appMetadataIndex = appMetadataIndex,
                         appLimits = blocks.appLimits,
                         recentFocusSessions = env.sessions,
                         completedSessionsHistory = env.completedHistory,
-                        recentStreaks = env.allStreaks.sortedByDescending { it.dayKey }.take(31),
-                        allStreaks = env.allStreaks,
+                        recentStreaks = env.recentStreaks,
+                        allStreaks = env.recentStreaks,
                         shortFormRules = blocks.shortFormRules,
                         websiteRules = blocks.websiteRules,
                         ytWhitelistedChannels = blocks.ytWhitelistedChannels,
@@ -403,7 +461,8 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
                         hasUsagePermission = env.permissions.hasUsageStats,
                         hasExactAlarmPermission = env.permissions.hasExactAlarm,
                         isIgnoringBatteryOptimizations = env.permissions.isIgnoringBatteryOptimizations,
-                        activeFocusRuntime = runtimeState,
+                        activeFocusRuntime = null,
+                        isFocusModeActive = coarseFocus.isActive,
                         detoxState = detoxState,
                         isStrictModeActiveNow = isStrictNow,
                         focusLauncherState = launcherState,
@@ -1016,6 +1075,10 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun tickDetoxTimers() {
+        detoxController.tickCountdown()
+    }
+
     fun refreshEnvironmentAndDetox() {
         val nowDate = LocalDate.now()
         if (nowDate != todayDateFlow.value) {
@@ -1289,9 +1352,14 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
         detoxController.cancelTimer(platform)
     }
 
+    internal data class CoarseFocusState(
+        val isActive: Boolean,
+        val isStrict: Boolean
+    )
+
     private data class RuntimeAndLauncherBundle(
-        val runtimeState: com.example.gemvault.focus.FocusRuntimeState?,
-        val detoxState: com.example.gemvault.DetoxShieldUiState,
+        val coarseFocus: CoarseFocusState,
+        val detoxState: DetoxShieldUiState,
         val strictLocks: List<StrictLockStateEntity>,
         val launcherState: StartFocusLauncherState,
         val now: LocalDateTime,
@@ -1314,7 +1382,7 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
         val latestStreak: StreakRecordEntity?
     )
 
-    private data class UsageBundle(
+    internal data class UsageBundle(
         val todaySnapshots: List<DailyUsageSnapshotEntity>,
         val weeklySnapshots: List<DailyUsageSnapshotEntity>,
         val recentSnapshots: List<DailyUsageSnapshotEntity>,
@@ -1334,12 +1402,128 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
     private data class HistoryAndEnvBundle(
         val sessions: List<FocusSessionEntity>,
         val completedHistory: List<FocusSessionEntity>,
-        val allStreaks: List<StreakRecordEntity>,
+        val recentStreaks: List<StreakRecordEntity>,
+        val bestStreak: Int,
         val installedApps: List<InstalledAppItem>,
         val permissions: PermissionsSnapshot
     )
 
     companion object {
+        internal fun toCoarseFocusState(runtimeState: FocusRuntimeState?): CoarseFocusState =
+            CoarseFocusState(
+                isActive = runtimeState != null,
+                isStrict = runtimeState?.config?.ultraFocus?.strictMode == true
+            )
+
+        internal fun toCoarseDetoxState(detoxState: DetoxShieldUiState): DetoxShieldUiState =
+            detoxState.copy(
+                ytState = detoxState.ytState.copy(remainingMillis = 0L),
+                igState = detoxState.igState.copy(remainingMillis = 0L)
+            )
+
+        internal fun deriveUsageBundle(
+            allRangeSnapshots: List<DailyUsageSnapshotEntity>,
+            todayKey: String,
+            weekStartKey: String,
+            weekEndKey: String,
+            recentStartKey: String,
+            isSyncing: Boolean
+        ): UsageBundle {
+            val todayList = ArrayList<DailyUsageSnapshotEntity>()
+            val weekList = ArrayList<DailyUsageSnapshotEntity>()
+            val recentList = ArrayList<DailyUsageSnapshotEntity>()
+            var totalMs = 0L
+            var prodMs = 0L
+            var distMs = 0L
+            var otherMs = 0L
+
+            for (snap in allRangeSnapshots) {
+                val dk = snap.dayKey
+                if (dk == todayKey) {
+                    todayList.add(snap)
+                    totalMs += snap.foregroundMs
+                    when (snap.bucketSnapshot) {
+                        AppBucket.PRODUCTIVE -> prodMs += snap.foregroundMs
+                        AppBucket.DISTRACTING -> distMs += snap.foregroundMs
+                        AppBucket.OTHERS -> otherMs += snap.foregroundMs
+                    }
+                }
+                if (dk in weekStartKey..weekEndKey) {
+                    weekList.add(snap)
+                }
+                if (dk in recentStartKey..todayKey) {
+                    recentList.add(snap)
+                }
+            }
+
+            return UsageBundle(
+                todaySnapshots = todayList,
+                weeklySnapshots = weekList,
+                recentSnapshots = recentList,
+                isSyncing = isSyncing,
+                summary = ScreenTimeSummary(
+                    totalMs = totalMs,
+                    productiveMs = prodMs,
+                    distractingMs = distMs,
+                    othersMs = otherMs
+                )
+            )
+        }
+
+        internal fun resolveHistoricalAppMetadata(
+            context: Context,
+            packageName: String
+        ): Pair<String, Int> {
+            val pm = context.packageManager
+            val appInfo = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getApplicationInfo(packageName, 0)
+                }
+            }.getOrNull()
+            val label = appInfo?.let { runCatching { pm.getApplicationLabel(it)?.toString() }.getOrNull() }
+                ?.takeIf { it.isNotBlank() }
+                ?: formatFallbackAppLabel(packageName)
+            val category = appInfo?.category ?: ApplicationInfo.CATEGORY_UNDEFINED
+            return label to category
+        }
+
+        internal fun buildAppMetadataIndex(
+            installedApps: List<InstalledAppItem>,
+            usagePackages: Set<String>,
+            appCategories: Map<String, AppCategoryEntity>,
+            resolveUncachedPackage: (String) -> Pair<String, Int>
+        ): Map<String, IndexedAppMetadata> {
+            val index = HashMap<String, IndexedAppMetadata>(installedApps.size + usagePackages.size)
+            for (app in installedApps) {
+                val bucket = AppCategoryClassifier.resolveBucketFromCategory(
+                    packageName = app.packageName,
+                    dbCategories = appCategories,
+                    appCategory = app.category
+                )
+                index[app.packageName] = IndexedAppMetadata(
+                    label = app.label,
+                    bucket = bucket
+                )
+            }
+            for (pkg in usagePackages) {
+                if (pkg in index) continue
+                val (label, category) = resolveUncachedPackage(pkg)
+                val bucket = AppCategoryClassifier.resolveBucketFromCategory(
+                    packageName = pkg,
+                    dbCategories = appCategories,
+                    appCategory = category
+                )
+                index[pkg] = IndexedAppMetadata(
+                    label = label,
+                    bucket = bucket
+                )
+            }
+            return index
+        }
+
         fun sanitizeUltraFocusUpdate(
             requested: UltraFocusConfig,
             blockedPackages: Set<String>
@@ -1361,16 +1545,30 @@ class GemVaultViewModel(application: Application) : AndroidViewModel(application
         fun isStrictModeActiveForUi(
             ytStrictActive: Boolean,
             igStrictActive: Boolean,
-            runtimeState: com.example.gemvault.focus.FocusRuntimeState?,
+            focusStrictActive: Boolean,
             strictLocks: List<StrictLockStateEntity>,
             anyStrictSchedule: Boolean
         ): Boolean {
             val hasStrictLock = strictLocks.any { it.blockSplitScreen || it.blockFloatingWindow }
             return ytStrictActive ||
                 igStrictActive ||
-                (runtimeState?.config?.ultraFocus?.strictMode == true) ||
+                focusStrictActive ||
                 hasStrictLock ||
                 anyStrictSchedule
         }
+
+        fun isStrictModeActiveForUi(
+            ytStrictActive: Boolean,
+            igStrictActive: Boolean,
+            runtimeState: FocusRuntimeState?,
+            strictLocks: List<StrictLockStateEntity>,
+            anyStrictSchedule: Boolean
+        ): Boolean = isStrictModeActiveForUi(
+            ytStrictActive = ytStrictActive,
+            igStrictActive = igStrictActive,
+            focusStrictActive = runtimeState?.config?.ultraFocus?.strictMode == true,
+            strictLocks = strictLocks,
+            anyStrictSchedule = anyStrictSchedule
+        )
     }
 }
