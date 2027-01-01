@@ -47,8 +47,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.gemvault.blocker.BrowserBlockerEngine
 import com.example.gemvault.data.local.entity.YtChannelWhitelistEntity
 import com.example.gemvault.ui.theme.GemVaultTheme
+import java.util.Locale
 import org.json.JSONArray
 
 /**
@@ -77,6 +79,12 @@ private fun isYouTubeStudyUri(uri: Uri?): Boolean {
     if (!uri.scheme.equals("https", ignoreCase = true)) return false
     val host = uri.host?.lowercase() ?: return false
     return host in YOUTUBE_STUDY_HOSTS
+}
+
+internal fun isYouTubeShortsPath(rawPath: String?): Boolean {
+    if (rawPath.isNullOrEmpty()) return false
+    val normalized = BrowserBlockerEngine.normalizeUrlPath(rawPath).lowercase(Locale.ROOT)
+    return normalized == "/shorts" || normalized.startsWith("/shorts/")
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -230,7 +238,7 @@ fun YouTubeStudyWebViewDialog(
                                         return true
                                     }
                                     if (isYouTubeStudyUri(uri) &&
-                                        uri.path?.startsWith("/shorts", ignoreCase = true) == true
+                                        isYouTubeShortsPath(uri.path)
                                     ) {
                                         bannerMessage = "Shorts are disabled inside Study Player."
                                         view?.loadUrl("https://m.youtube.com/results?search_query=study")
@@ -253,7 +261,7 @@ fun YouTubeStudyWebViewDialog(
                                         return
                                     }
                                     if (isYouTubeStudyUri(uri) &&
-                                        uri?.path?.startsWith("/shorts", ignoreCase = true) == true
+                                        isYouTubeShortsPath(uri?.path)
                                     ) {
                                         view?.stopLoading()
                                         bannerMessage = "Shorts are disabled inside Study Player."
@@ -320,10 +328,25 @@ internal fun buildStudyInjectionScript(
                     container.appendChild(banner);
                 }
             }
+            function normalizePath(p) {
+                var parts = String(p || '/').replace(/\\/g, '/').split('/');
+                var stack = [];
+                for (var i = 0; i < parts.length; i++) {
+                    var seg = parts[i];
+                    if (!seg || seg === '.') continue;
+                    if (seg === '..') {
+                        if (stack.length > 0) stack.pop();
+                    } else {
+                        stack.push(seg);
+                    }
+                }
+                return '/' + stack.join('/');
+            }
             function enforce() {
                 var whitelist = window.__gemvaultWhitelist || [];
                 var blockHome = Boolean(window.__gemvaultBlockHome);
-                if (location.pathname.indexOf('/shorts') === 0) {
+                var normalizedPath = normalizePath(location.pathname).toLowerCase();
+                if (normalizedPath === '/shorts' || normalizedPath.indexOf('/shorts/') === 0) {
                     location.replace('https://m.youtube.com/results?search_query=study');
                     return;
                 }
@@ -335,13 +358,13 @@ internal fun buildStudyInjectionScript(
                 });
                 var browseNodes = document.querySelectorAll('ytm-browse ytm-section-list-renderer');
                 browseNodes.forEach(function(browse) {
-                    if (blockHome && location.pathname === '/') {
+                    if (blockHome && normalizedPath === '/') {
                         browse.style.display = 'none';
                     } else {
                         browse.style.display = '';
                     }
                 });
-                if (location.pathname.indexOf('/watch') !== 0) {
+                if (normalizedPath !== '/watch' && normalizedPath.indexOf('/watch/') !== 0) {
                     clearChannelLock();
                     return;
                 }

@@ -29,6 +29,8 @@ import com.example.gemvault.focus.MonotonicClockState
 import com.example.gemvault.focus.UltraFocusConfig
 import com.example.gemvault.receiver.reconcileStrictLockStores
 import com.example.gemvault.scheduler.ScheduleTriggerCalculator
+import com.example.gemvault.ui.blocks.buildStudyInjectionScript
+import com.example.gemvault.ui.blocks.isYouTubeShortsPath
 import com.example.gemvault.ui.common.ScheduleDayBits
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -135,6 +137,166 @@ class HighSeverityAuditRegressionTest {
             "/%2573horts",
             BrowserBlockerEngine.normalizeUrlOrDomain("https://example.com/%2573horts")?.path
         )
+    }
+
+    @Test
+    fun browserBlocker_hardenedAuthorityAndPathNormalization_blocksBypassInputs() {
+        val blockRules = listOf(
+            WebsiteRuleEntity(pattern = "blocked.example", ruleType = WebsiteRuleType.BLOCK)
+        )
+
+        // 1. Backslash authority confusion cannot spoof a protected study tool domain.
+        val backslashSpoof = BrowserBlockerEngine.evaluateUrl(
+            rawUrl = "https://blocked.example\\@gemini.google.com/",
+            blockWebShortForm = false,
+            blockWebsitesEnabled = true,
+            browserStudyModeEnabled = false,
+            adultFilterEnabled = false,
+            rules = blockRules
+        )
+        assertTrue(backslashSpoof is BrowserBlockDecision.Blocked)
+        assertEquals("blocked.example", (backslashSpoof as BrowserBlockDecision.Blocked).displayDomain)
+        assertEquals(BrowserBlockReason.CUSTOM_BLOCKED_SITE, backslashSpoof.reason)
+
+        // 2. Multi-'@' authority resolves the final host after the last '@'.
+        val multiAtAuthority = BrowserBlockerEngine.evaluateUrl(
+            rawUrl = "https://a@b@blocked.example/",
+            blockWebShortForm = false,
+            blockWebsitesEnabled = true,
+            browserStudyModeEnabled = false,
+            adultFilterEnabled = false,
+            rules = blockRules
+        )
+        assertTrue(multiAtAuthority is BrowserBlockDecision.Blocked)
+        assertEquals("blocked.example", (multiAtAuthority as BrowserBlockDecision.Blocked).displayDomain)
+        assertEquals(BrowserBlockReason.CUSTOM_BLOCKED_SITE, multiAtAuthority.reason)
+
+        // 3. Schemeless URLs with whitespace in path/query or trailing spaces are still blocked.
+        val schemelessSpacePath = BrowserBlockerEngine.evaluateUrl(
+            rawUrl = "blocked.example/path with space",
+            blockWebShortForm = false,
+            blockWebsitesEnabled = true,
+            browserStudyModeEnabled = false,
+            adultFilterEnabled = false,
+            rules = blockRules
+        )
+        assertTrue(schemelessSpacePath is BrowserBlockDecision.Blocked)
+        assertEquals("blocked.example", (schemelessSpacePath as BrowserBlockDecision.Blocked).displayDomain)
+        assertEquals(BrowserBlockReason.CUSTOM_BLOCKED_SITE, schemelessSpacePath.reason)
+
+        val schemelessTrailingSpace = BrowserBlockerEngine.evaluateUrl(
+            rawUrl = "blocked.example   ",
+            blockWebShortForm = false,
+            blockWebsitesEnabled = true,
+            browserStudyModeEnabled = false,
+            adultFilterEnabled = false,
+            rules = blockRules
+        )
+        assertTrue(schemelessTrailingSpace is BrowserBlockDecision.Blocked)
+        assertEquals(BrowserBlockReason.CUSTOM_BLOCKED_SITE, (schemelessTrailingSpace as BrowserBlockDecision.Blocked).reason)
+
+        val schemelessShortsQuerySpace = BrowserBlockerEngine.evaluateUrl(
+            rawUrl = "youtube.com/shorts/abc?q=1 2",
+            blockWebShortForm = true,
+            blockWebsitesEnabled = false,
+            browserStudyModeEnabled = false,
+            adultFilterEnabled = false,
+            rules = emptyList()
+        )
+        assertTrue(schemelessShortsQuerySpace is BrowserBlockDecision.Blocked)
+        assertEquals(BrowserBlockReason.WEB_SHORT_FORM, (schemelessShortsQuerySpace as BrowserBlockDecision.Blocked).reason)
+
+        // 4. Canonicalized /shorts paths cannot bypass Web Shorts blocking.
+        val doubleSlashShorts = BrowserBlockerEngine.evaluateUrl(
+            rawUrl = "https://m.youtube.com//shorts/test123",
+            blockWebShortForm = true,
+            blockWebsitesEnabled = false,
+            browserStudyModeEnabled = false,
+            adultFilterEnabled = false,
+            rules = emptyList()
+        )
+        assertTrue(doubleSlashShorts is BrowserBlockDecision.Blocked)
+        assertEquals(BrowserBlockReason.WEB_SHORT_FORM, (doubleSlashShorts as BrowserBlockDecision.Blocked).reason)
+
+        val dotSegmentShorts = BrowserBlockerEngine.evaluateUrl(
+            rawUrl = "https://m.youtube.com/./shorts/test123",
+            blockWebShortForm = true,
+            blockWebsitesEnabled = false,
+            browserStudyModeEnabled = false,
+            adultFilterEnabled = false,
+            rules = emptyList()
+        )
+        assertTrue(dotSegmentShorts is BrowserBlockDecision.Blocked)
+        assertEquals(BrowserBlockReason.WEB_SHORT_FORM, (dotSegmentShorts as BrowserBlockDecision.Blocked).reason)
+
+        val parentSegmentToShorts = BrowserBlockerEngine.evaluateUrl(
+            rawUrl = "https://m.youtube.com/feed/../shorts/test123",
+            blockWebShortForm = true,
+            blockWebsitesEnabled = false,
+            browserStudyModeEnabled = false,
+            adultFilterEnabled = false,
+            rules = emptyList()
+        )
+        assertTrue(parentSegmentToShorts is BrowserBlockDecision.Blocked)
+        assertEquals(BrowserBlockReason.WEB_SHORT_FORM, (parentSegmentToShorts as BrowserBlockDecision.Blocked).reason)
+
+        // /shorts/.. resolves to / (not a Shorts page), while /shorts/abc/.. resolves to /shorts.
+        val shortsParentToRoot = BrowserBlockerEngine.evaluateUrl(
+            rawUrl = "https://m.youtube.com/shorts/..",
+            blockWebShortForm = true,
+            blockWebsitesEnabled = false,
+            browserStudyModeEnabled = false,
+            adultFilterEnabled = false,
+            rules = emptyList()
+        )
+        assertEquals(BrowserBlockDecision.Allowed, shortsParentToRoot)
+
+        val shortsNestedParent = BrowserBlockerEngine.evaluateUrl(
+            rawUrl = "https://m.youtube.com/shorts/test123/..",
+            blockWebShortForm = true,
+            blockWebsitesEnabled = false,
+            browserStudyModeEnabled = false,
+            adultFilterEnabled = false,
+            rules = emptyList()
+        )
+        assertTrue(shortsNestedParent is BrowserBlockDecision.Blocked)
+        assertEquals(BrowserBlockReason.WEB_SHORT_FORM, (shortsNestedParent as BrowserBlockDecision.Blocked).reason)
+
+        // 5. Plain multi-word search queries and internal browser schemes remain allowed.
+        val plainSearch = BrowserBlockerEngine.evaluateUrl(
+            rawUrl = "how to study biology",
+            blockWebShortForm = true,
+            blockWebsitesEnabled = true,
+            browserStudyModeEnabled = true,
+            adultFilterEnabled = true,
+            rules = blockRules
+        )
+        assertEquals(BrowserBlockDecision.Allowed, plainSearch)
+        assertNull(BrowserBlockerEngine.normalizeUrlOrDomain("about:blank"))
+        assertNull(BrowserBlockerEngine.normalizeUrlOrDomain("chrome://settings"))
+
+        // 6. IPv6 bracketed hosts, explicit ports, and invalid host character rejection.
+        val ipv6WithPort = BrowserBlockerEngine.normalizeUrlOrDomain("http://[2001:db8::1]:8080/study/page")
+        assertNotNull(ipv6WithPort)
+        assertEquals("[2001:db8::1]", ipv6WithPort!!.host)
+        assertEquals("/study/page", ipv6WithPort.path)
+
+        val hostWithPort = BrowserBlockerEngine.normalizeUrlOrDomain("https://www.blocked.example:8443/path")
+        assertNotNull(hostWithPort)
+        assertEquals("blocked.example", hostWithPort!!.host)
+
+        assertEquals("", BrowserBlockerEngine.parseHostFallback("https://bad host!.example/path"))
+        assertEquals("blocked.example", BrowserBlockerEngine.parseHostFallback("https://blocked.example\\@gemini.google.com/"))
+
+        // 7. YouTubeStudyWebViewScreen path normalization and injected JS guard.
+        assertTrue(isYouTubeShortsPath("//shorts/test123"))
+        assertTrue(isYouTubeShortsPath("/./shorts/test123"))
+        assertTrue(isYouTubeShortsPath("/feed/../shorts/test123"))
+        assertFalse(isYouTubeShortsPath("/shorts/.."))
+        assertTrue(isYouTubeShortsPath("/shorts/test123/.."))
+        val studyJs = buildStudyInjectionScript("""["khanacademy"]""", blockHomeFeed = true)
+        assertTrue(studyJs.contains("function normalizePath"))
+        assertTrue(studyJs.contains("normalizedPath === '/shorts'"))
     }
 
     @Test
