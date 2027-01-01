@@ -169,7 +169,7 @@ fun BlocksHelpSheet(
                             imageVector = Icons.Rounded.Shield,
                             contentDescription = null,
                             tint = if (detoxState.isAccessibilityEnabled) {
-                                GemVaultPalette.LeafGreen
+                                colors.primaryAccent
                             } else {
                                 colors.warningAmber
                             },
@@ -208,8 +208,8 @@ fun BlocksHelpSheet(
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(100.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = GemVaultPalette.LeafGreen,
-                                    contentColor = Color(0xFF0A0B0A)
+                                    containerColor = colors.primaryAccent,
+                                    contentColor = colors.canvas
                                 )
                             ) {
                                 Text(
@@ -499,7 +499,7 @@ fun ShortFormConfigSheet(
                                                 text = formatCompactMinutes(mins),
                                                 style = GemVaultNumericStyles.BadgeCount,
                                                 color = if (selected) {
-                                                    GemVaultPalette.AuroraGreen
+                                                    colors.segmentedSelectedText
                                                 } else {
                                                     colors.textSecondary
                                                 },
@@ -730,7 +730,7 @@ fun BlockWebsitesSheet(
                         focusedContainerColor = colors.cardSurface,
                         unfocusedContainerColor = colors.cardSurface,
                         focusedBorderColor = colors.primaryAccent,
-                        unfocusedBorderColor = colors.cardBorder,
+                        unfocusedBorderColor = colors.controlBorder,
                         focusedTextColor = colors.textPrimary,
                         unfocusedTextColor = colors.textPrimary
                     )
@@ -747,8 +747,8 @@ fun BlockWebsitesSheet(
                     },
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = GemVaultPalette.LeafGreen,
-                        contentColor = Color(0xFF0A0B0A)
+                        containerColor = colors.primaryAccent,
+                        contentColor = colors.canvas
                     )
                 ) {
                     Icon(imageVector = Icons.Rounded.Add, contentDescription = "Add rule")
@@ -790,7 +790,7 @@ fun BlockWebsitesSheet(
                 Text(
                     text = "Always preserved: gemini.google.com, aistudio.google.com",
                     style = MaterialTheme.typography.bodySmall,
-                    color = GemVaultPalette.LeafGreen
+                    color = colors.primaryAccent
                 )
             }
 
@@ -909,7 +909,7 @@ fun BankingSafetyServiceCard(
             Icon(
                 imageVector = Icons.Rounded.AccountBalance,
                 contentDescription = null,
-                tint = GemVaultPalette.LeafGreen,
+                tint = colors.primaryAccent,
                 modifier = Modifier.size(22.dp)
             )
             Spacer(modifier = Modifier.width(12.dp))
@@ -938,7 +938,7 @@ fun BankingSafetyServiceCard(
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = colors.segmentedSelectedFill,
-                border = BorderStroke(1.dp, GemVaultPalette.LeafGreen)
+                border = BorderStroke(1.dp, colors.primaryAccent)
             ) {
                 Text(
                     text = bankingDisabledMessage,
@@ -991,11 +991,11 @@ fun BankingSafetyServiceCard(
                 onClick = onReEnableService,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(100.dp),
-                border = BorderStroke(1.dp, GemVaultPalette.LeafGreen)
+                border = BorderStroke(1.dp, colors.primaryAccent)
             ) {
                 Text(
                     text = "Re-enable Protection Service",
-                    color = GemVaultPalette.AuroraGreen,
+                    color = colors.primaryAccentBright,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     softWrap = false,
@@ -1053,8 +1053,8 @@ fun ApprovedChannelsSheet(
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = GemVaultPalette.LeafGreen,
-                        unfocusedBorderColor = colors.cardBorder,
+                        focusedBorderColor = colors.primaryAccent,
+                        unfocusedBorderColor = colors.controlBorder,
                         focusedTextColor = colors.textPrimary,
                         unfocusedTextColor = colors.textPrimary
                     )
@@ -1068,8 +1068,8 @@ fun ApprovedChannelsSheet(
                     },
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = GemVaultPalette.LeafGreen,
-                        contentColor = Color(0xFF0A0B0A)
+                        containerColor = colors.primaryAccent,
+                        contentColor = colors.canvas
                     )
                 ) {
                     Icon(imageVector = Icons.Rounded.Add, contentDescription = "Add channel")
@@ -1154,7 +1154,7 @@ fun ApprovedChannelsSheet(
                                     Icon(
                                         imageVector = Icons.Rounded.VerifiedUser,
                                         contentDescription = null,
-                                        tint = GemVaultPalette.LeafGreen,
+                                        tint = colors.primaryAccent,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))

@@ -64,7 +64,15 @@ fun buildExtendedColors(
             textPrimary = GemVaultPalette.TextPrimaryDark,
             textSecondary = GemVaultPalette.TextSecondaryDark,
             textMuted = GemVaultPalette.TextMutedDark,
-            subtleDivider = GemVaultPalette.CardHairline
+            subtleDivider = GemVaultPalette.CardHairline,
+            distractingOrange = GemVaultPalette.DistractingOrange,
+            productiveGreen = GemVaultPalette.ProductiveGreen,
+            neutralSlate = GemVaultPalette.NeutralSlate,
+            strictCrimson = GemVaultPalette.StrictCrimson,
+            warningAmber = GemVaultPalette.WarningAmber,
+            freezeAccent = GemVaultPalette.FreezeAccentDark,
+            controlBorder = GemVaultPalette.ControlBorderDark,
+            dragHandle = GemVaultPalette.DragHandleDark
         )
     } else {
         GemVaultExtendedColors(
@@ -89,7 +97,15 @@ fun buildExtendedColors(
             textPrimary = GemVaultPalette.LightTextPrimary,
             textSecondary = GemVaultPalette.LightTextSecondary,
             textMuted = GemVaultPalette.LightTextMuted,
-            subtleDivider = GemVaultPalette.LightCardHairline
+            subtleDivider = GemVaultPalette.LightCardHairline,
+            distractingOrange = GemVaultPalette.LightDistractingOrange,
+            productiveGreen = GemVaultPalette.LightProductiveGreen,
+            neutralSlate = GemVaultPalette.LightNeutralSlate,
+            strictCrimson = GemVaultPalette.LightStrictCrimson,
+            warningAmber = GemVaultPalette.LightWarningAmber,
+            freezeAccent = GemVaultPalette.LightFreezeAccent,
+            controlBorder = GemVaultPalette.LightControlBorder,
+            dragHandle = GemVaultPalette.LightDragHandle
         )
     }
 }
@@ -123,10 +139,10 @@ fun GemVaultTheme(
             onSurface = extended.textPrimary,
             surfaceVariant = extended.elevatedSheet,
             onSurfaceVariant = extended.textSecondary,
-            outline = extended.cardBorder,
+            outline = extended.controlBorder,
             outlineVariant = extended.subtleDivider,
-            error = GemVaultPalette.StrictCrimson,
-            onError = Color.White
+            error = extended.strictCrimson,
+            onError = GemVaultPalette.ObsidianCanvas
         )
     } else {
         lightColorScheme(
@@ -146,9 +162,9 @@ fun GemVaultTheme(
             onSurface = extended.textPrimary,
             surfaceVariant = extended.elevatedSheet,
             onSurfaceVariant = extended.textSecondary,
-            outline = extended.cardBorder,
+            outline = extended.controlBorder,
             outlineVariant = extended.subtleDivider,
-            error = GemVaultPalette.StrictCrimson,
+            error = extended.strictCrimson,
             onError = Color.White
         )
     }
