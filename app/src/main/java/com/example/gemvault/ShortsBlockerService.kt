@@ -1208,31 +1208,32 @@ class ShortsBlockerService : AccessibilityService() {
         rules: ExternalDetectionRules
     ): String? {
         val windowsList = runCatching { windows }.getOrNull().orEmpty()
-        for (window in windowsList) {
-            val rootNode = runCatching { window.root }.getOrNull() ?: continue
-            val url = try {
+        return scanWindowsWithDeduplication(
+            windows = windowsList,
+            windowIdOf = { it.id },
+            rootOf = { runCatching { it.root }.getOrNull() },
+            scanWindow = { _, rootNode ->
                 if (rootNode.packageName?.toString() == targetPackage) {
                     BrowserBlockerEngine.extractBrowserUrl(rootNode, targetPackage, rules)
                 } else {
                     null
                 }
-            } finally {
+            },
+            recycleNode = {
                 @Suppress("DEPRECATION")
-                rootNode.recycle()
-            }
-            if (url != null) return url
-        }
-        val activeRoot = rootInActiveWindow ?: return null
-        return try {
-            if (activeRoot.packageName?.toString() == targetPackage) {
-                BrowserBlockerEngine.extractBrowserUrl(activeRoot, targetPackage, rules)
-            } else {
-                null
-            }
-        } finally {
-            @Suppress("DEPRECATION")
-            activeRoot.recycle()
-        }
+                it.recycle()
+            },
+            activeRootProvider = { rootInActiveWindow },
+            activeWindowIdOf = { it.windowId },
+            scanActiveRoot = { activeRoot ->
+                if (activeRoot.packageName?.toString() == targetPackage) {
+                    BrowserBlockerEngine.extractBrowserUrl(activeRoot, targetPackage, rules)
+                } else {
+                    null
+                }
+            },
+            isMatch = { true }
+        )
     }
 
     private fun inspectYouTubeStudyAcrossWindows(
@@ -1983,73 +1984,34 @@ class ShortsBlockerService : AccessibilityService() {
     ): Boolean {
         val windowsList = runCatching { windows }.getOrNull().orEmpty()
         val rect = Rect()
-        for (window in windowsList) {
-            val rootNode = runCatching { window.root }.getOrNull() ?: continue
-            window.getBoundsInScreen(rect)
-            val winBounds = RectBounds(rect.left, rect.top, rect.right, rect.bottom)
-            val detected = try {
+        return scanWindowsWithDeduplication(
+            windows = windowsList,
+            windowIdOf = { it.id },
+            rootOf = { runCatching { it.root }.getOrNull() },
+            scanWindow = { window, rootNode ->
                 if (rootNode.packageName?.toString() == targetPackage) {
-                    predicate(rootNode, winBounds)
+                    window.getBoundsInScreen(rect)
+                    predicate(rootNode, RectBounds(rect.left, rect.top, rect.right, rect.bottom))
                 } else {
                     false
                 }
-            } finally {
+            },
+            recycleNode = {
                 @Suppress("DEPRECATION")
-                rootNode.recycle()
-            }
-            if (detected) return true
-        }
-        val activeRoot = rootInActiveWindow ?: return false
-        return try {
-            if (activeRoot.packageName?.toString() == targetPackage) {
-                activeRoot.getBoundsInScreen(rect)
-                predicate(activeRoot, RectBounds(rect.left, rect.top, rect.right, rect.bottom))
-            } else {
-                false
-            }
-        } finally {
-            @Suppress("DEPRECATION")
-            activeRoot.recycle()
-        }
-    }
-
-    private fun matchesNodeTree(
-        node: AccessibilityNodeInfo,
-        depth: Int,
-        windowBounds: RectBounds,
-        matcher: (
-            viewId: String,
-            contentDesc: String,
-            text: String,
-            isSelected: Boolean,
-            nodeBounds: RectBounds,
-            windowBounds: RectBounds
-        ) -> Boolean
-    ): Boolean {
-        if (depth > MAX_TREE_DEPTH) return false
-
-        val viewId = node.viewIdResourceName.orEmpty()
-        val contentDesc = node.contentDescription?.toString().orEmpty()
-        val text = node.text?.toString().orEmpty()
-        val nodeRect = Rect()
-        node.getBoundsInScreen(nodeRect)
-        val nodeBounds = RectBounds(nodeRect.left, nodeRect.top, nodeRect.right, nodeRect.bottom)
-
-        if (matcher(viewId, contentDesc, text, node.isSelected, nodeBounds, windowBounds)) {
-            return true
-        }
-
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            val matched = try {
-                matchesNodeTree(child, depth + 1, windowBounds, matcher)
-            } finally {
-                @Suppress("DEPRECATION")
-                child.recycle()
-            }
-            if (matched) return true
-        }
-        return false
+                it.recycle()
+            },
+            activeRootProvider = { rootInActiveWindow },
+            activeWindowIdOf = { it.windowId },
+            scanActiveRoot = { activeRoot ->
+                if (activeRoot.packageName?.toString() == targetPackage) {
+                    activeRoot.getBoundsInScreen(rect)
+                    predicate(activeRoot, RectBounds(rect.left, rect.top, rect.right, rect.bottom))
+                } else {
+                    false
+                }
+            },
+            isMatch = { it }
+        ) ?: false
     }
 
     companion object {
@@ -2063,7 +2025,120 @@ class ShortsBlockerService : AccessibilityService() {
         private const val COALESCE_WINDOW_MS = 200L
         private const val NON_DEEP_LIMIT_RECHECK_MS = 2_500L
         private const val MAX_TREE_DEPTH = 32
+        internal const val MAX_SCAN_NODES = 500
+        internal const val UNDEFINED_WINDOW_ID = -1
         private const val ANTI_TAMPER_MAX_DEPTH = 20
+
+        internal inline fun <W, N, R> scanWindowsWithDeduplication(
+            windows: List<W>,
+            windowIdOf: (W) -> Int,
+            rootOf: (W) -> N?,
+            scanWindow: (W, N) -> R?,
+            recycleNode: (N) -> Unit,
+            activeRootProvider: () -> N?,
+            activeWindowIdOf: (N) -> Int,
+            scanActiveRoot: (N) -> R?,
+            isMatch: (R) -> Boolean
+        ): R? {
+            val scannedWindowIds = HashSet<Int>(windows.size.coerceAtLeast(4))
+            for (window in windows) {
+                val rootNode = rootOf(window) ?: continue
+                val windowId = windowIdOf(window)
+                if (windowId != UNDEFINED_WINDOW_ID) {
+                    scannedWindowIds.add(windowId)
+                }
+                val result = try {
+                    scanWindow(window, rootNode)
+                } finally {
+                    recycleNode(rootNode)
+                }
+                if (result != null && isMatch(result)) return result
+            }
+            val activeRoot = activeRootProvider() ?: return null
+            return try {
+                val activeWindowId = activeWindowIdOf(activeRoot)
+                if (activeWindowId != UNDEFINED_WINDOW_ID && activeWindowId in scannedWindowIds) {
+                    null
+                } else {
+                    scanActiveRoot(activeRoot)
+                }
+            } finally {
+                recycleNode(activeRoot)
+            }
+        }
+
+        internal fun matchesNodeTree(
+            node: AccessibilityNodeInfo,
+            depth: Int,
+            windowBounds: RectBounds,
+            reusableRect: Rect = Rect(),
+            maxNodes: Int = MAX_SCAN_NODES,
+            matcher: (
+                viewId: String,
+                contentDesc: String,
+                text: String,
+                isSelected: Boolean,
+                nodeBounds: RectBounds,
+                windowBounds: RectBounds
+            ) -> Boolean
+        ): Boolean {
+            if (depth > MAX_TREE_DEPTH || maxNodes <= 0) return false
+
+            val nodeQueue = ArrayDeque<AccessibilityNodeInfo>()
+            val depthQueue = ArrayDeque<Int>()
+            nodeQueue.addLast(node)
+            depthQueue.addLast(depth)
+            var visitedNodes = 0
+
+            try {
+                while (nodeQueue.isNotEmpty() && visitedNodes < maxNodes) {
+                    val current = nodeQueue.removeFirst()
+                    val currentDepth = depthQueue.removeFirst()
+                    val shouldRecycleCurrent = current !== node
+                    try {
+                        visitedNodes++
+                        val viewId = current.viewIdResourceName.orEmpty()
+                        val contentDesc = current.contentDescription?.toString().orEmpty()
+                        val text = current.text?.toString().orEmpty()
+                        current.getBoundsInScreen(reusableRect)
+                        val nodeBounds = RectBounds(
+                            reusableRect.left,
+                            reusableRect.top,
+                            reusableRect.right,
+                            reusableRect.bottom
+                        )
+
+                        if (matcher(viewId, contentDesc, text, current.isSelected, nodeBounds, windowBounds)) {
+                            return true
+                        }
+
+                        if (currentDepth < MAX_TREE_DEPTH && visitedNodes + nodeQueue.size < maxNodes) {
+                            val childCount = current.childCount
+                            for (i in 0 until childCount) {
+                                if (visitedNodes + nodeQueue.size >= maxNodes) break
+                                val child = current.getChild(i) ?: continue
+                                nodeQueue.addLast(child)
+                                depthQueue.addLast(currentDepth + 1)
+                            }
+                        }
+                    } finally {
+                        if (shouldRecycleCurrent) {
+                            @Suppress("DEPRECATION")
+                            current.recycle()
+                        }
+                    }
+                }
+                return false
+            } finally {
+                while (nodeQueue.isNotEmpty()) {
+                    val remaining = nodeQueue.removeFirst()
+                    if (remaining !== node) {
+                        @Suppress("DEPRECATION")
+                        remaining.recycle()
+                    }
+                }
+            }
+        }
         private const val ANTI_TAMPER_MAX_NODES = 250
         private const val ANTI_TAMPER_CONTENT_THROTTLE_MS = 120L
         private val OEM_SECURITY_SETTINGS_PACKAGES = setOf(

@@ -1,6 +1,8 @@
 package com.example.gemvault
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -192,5 +194,211 @@ class ShortsDetectionRulesTest {
                 isSelected = false
             )
         )
+    }
+
+    @Test
+    fun isCandidatePlayerContainer_matchesCaseInsensitivelyUsingPreNormalizedSets() {
+        val customRules = ExternalDetectionRules(
+            youtubePlayerContainerIds = listOf("Custom_YT_Player_Box"),
+            instagramPlayerContainerIds = listOf("Custom_IG_Reels_Pager"),
+            facebookPlayerContainerIds = listOf("Custom_FB_Reels_Host"),
+            snapchatPlayerContainerIds = listOf("Custom_Snap_Spotlight_Stage")
+        )
+
+        assertTrue(
+            "Pre-normalized set must contain lowercased custom container IDs",
+            "custom_yt_player_box" in customRules.normalizedCandidatePlayerContainerIds
+        )
+        assertTrue(
+            "Pre-normalized set must contain lowercased built-in container IDs",
+            "reel_player_page_container" in customRules.normalizedCandidatePlayerContainerIds
+        )
+
+        // Built-in containers matched case-insensitively
+        assertTrue(
+            ShortsDetectionRules.isCandidatePlayerContainer(
+                "com.google.android.youtube:id/REEL_PLAYER_PAGE_CONTAINER",
+                customRules
+            )
+        )
+        assertTrue(
+            ShortsDetectionRules.isCandidatePlayerContainer(
+                "com.instagram.android:id/CLIPS_VIEWER_VIEW_PAGER",
+                customRules
+            )
+        )
+
+        // Custom mixed-case platform rules matched case-insensitively
+        assertTrue(
+            ShortsDetectionRules.isCandidatePlayerContainer(
+                "com.google.android.youtube:id/CUSTOM_YT_PLAYER_BOX",
+                customRules
+            )
+        )
+        assertTrue(
+            ShortsDetectionRules.isCandidatePlayerContainer(
+                "com.instagram.android:id/custom_ig_reels_pager",
+                customRules
+            )
+        )
+        assertTrue(
+            ShortsDetectionRules.isCandidatePlayerContainer(
+                "com.facebook.katana:id/CUSTOM_FB_REELS_HOST",
+                customRules
+            )
+        )
+        assertTrue(
+            ShortsDetectionRules.isCandidatePlayerContainer(
+                "com.snapchat.android:id/CUSTOM_SNAP_SPOTLIGHT_STAGE",
+                customRules
+            )
+        )
+
+        // Blank and non-matching IDs rejected
+        assertFalse(ShortsDetectionRules.isCandidatePlayerContainer("", customRules))
+        assertFalse(ShortsDetectionRules.isCandidatePlayerContainer("   ", customRules))
+        assertFalse(
+            ShortsDetectionRules.isCandidatePlayerContainer(
+                "com.google.android.youtube:id/video_info_view",
+                customRules
+            )
+        )
+
+        // Platform matchers honor pre-normalized custom container IDs
+        val fullBounds = RectBounds(0, 0, 1080, 2400)
+        assertTrue(
+            ShortsDetectionRules.matchesShortsNode(
+                viewId = "com.google.android.youtube:id/CUSTOM_YT_PLAYER_BOX",
+                contentDesc = "",
+                text = "",
+                isSelected = false,
+                nodeBounds = fullBounds,
+                windowBounds = fullBounds,
+                rules = customRules
+            )
+        )
+        assertTrue(
+            ShortsDetectionRules.matchesReelsNode(
+                viewId = "com.instagram.android:id/CUSTOM_IG_REELS_PAGER",
+                contentDesc = "",
+                text = "",
+                isSelected = false,
+                nodeBounds = fullBounds,
+                windowBounds = fullBounds,
+                rules = customRules
+            )
+        )
+        assertTrue(
+            ShortsDetectionRules.matchesFacebookReelsNode(
+                viewId = "com.facebook.katana:id/CUSTOM_FB_REELS_HOST",
+                contentDesc = "",
+                text = "",
+                isSelected = false,
+                nodeBounds = fullBounds,
+                windowBounds = fullBounds,
+                rules = customRules
+            )
+        )
+        assertTrue(
+            ShortsDetectionRules.matchesSnapchatSpotlightNode(
+                viewId = "com.snapchat.android:id/CUSTOM_SNAP_SPOTLIGHT_STAGE",
+                contentDesc = "",
+                text = "",
+                isSelected = false,
+                nodeBounds = fullBounds,
+                windowBounds = fullBounds,
+                rules = customRules
+            )
+        )
+    }
+
+    @Test
+    fun scanWindowsWithDeduplication_skipsDuplicateActiveRootWindow() {
+        var windowScans = 0
+        var activeRootScans = 0
+        var recycledCount = 0
+
+        val result = ShortsBlockerService.scanWindowsWithDeduplication(
+            windows = listOf(10 to "win-10-root", 20 to "win-20-root"),
+            windowIdOf = { it.first },
+            rootOf = { it.second },
+            scanWindow = { _, _ ->
+                windowScans++
+                false
+            },
+            recycleNode = { recycledCount++ },
+            activeRootProvider = { "active-root-10" },
+            activeWindowIdOf = { 10 },
+            scanActiveRoot = {
+                activeRootScans++
+                true
+            },
+            isMatch = { it }
+        )
+
+        assertNull(result)
+        assertEquals(2, windowScans)
+        assertEquals("Duplicate activeRoot windowId must be skipped", 0, activeRootScans)
+        assertEquals("All window roots and activeRoot must be recycled", 3, recycledCount)
+    }
+
+    @Test
+    fun scanWindowsWithDeduplication_preservesFallbackWhenWindowsEmptyOrDifferentWindowId() {
+        // Case 1: Empty windows list (OEM restrictions / split-screen) -> fallback runs
+        var emptyFallbackScans = 0
+        val emptyResult = ShortsBlockerService.scanWindowsWithDeduplication(
+            windows = emptyList<Pair<Int, String>>(),
+            windowIdOf = { it.first },
+            rootOf = { it.second },
+            scanWindow = { _, _ -> "never" },
+            recycleNode = {},
+            activeRootProvider = { "active-fallback-root" },
+            activeWindowIdOf = { 77 },
+            scanActiveRoot = {
+                emptyFallbackScans++
+                "https://youtube.com/shorts/abc"
+            },
+            isMatch = { true }
+        )
+        assertEquals("https://youtube.com/shorts/abc", emptyResult)
+        assertEquals(1, emptyFallbackScans)
+
+        // Case 2: Non-matching window 10 scanned, activeRoot has distinct windowId 99 -> fallback runs
+        var distinctFallbackScans = 0
+        val distinctResult = ShortsBlockerService.scanWindowsWithDeduplication(
+            windows = listOf(10 to "win-10-root"),
+            windowIdOf = { it.first },
+            rootOf = { it.second },
+            scanWindow = { _, _ -> false },
+            recycleNode = {},
+            activeRootProvider = { "active-99-root" },
+            activeWindowIdOf = { 99 },
+            scanActiveRoot = {
+                distinctFallbackScans++
+                true
+            },
+            isMatch = { it }
+        )
+        assertEquals(true, distinctResult)
+        assertEquals(1, distinctFallbackScans)
+
+        // Case 3: Window 10 had null root -> NOT marked scanned, so activeRoot(10) fallback still runs
+        var nullRootFallbackScans = 0
+        val nullRootResult = ShortsBlockerService.scanWindowsWithDeduplication(
+            windows = listOf(10 to null),
+            windowIdOf = { it.first },
+            rootOf = { it.second },
+            scanWindow = { _, _ -> false },
+            recycleNode = {},
+            activeRootProvider = { "active-10-root" },
+            activeWindowIdOf = { 10 },
+            scanActiveRoot = {
+                nullRootFallbackScans++
+                true
+            },
+            isMatch = { it }
+        )
+        assertEquals(true, nullRootResult)
+        assertEquals(1, nullRootFallbackScans)
     }
 }
