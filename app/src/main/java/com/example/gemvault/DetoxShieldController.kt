@@ -40,15 +40,56 @@ sealed interface DetoxStartOutcome {
  * Bridges Compose UI state with the existing [DetoxTimerManager], [ShortsBlockerService],
  * and [AppDeviceAdminReceiver] so blocking timers stay reconciled and active.
  */
-class DetoxShieldController(context: Context) {
+class DetoxShieldController internal constructor(
+    private val storage: DetoxTimerManager.TimerStorage,
+    private val setStrictPref: (Platform, Boolean) -> Unit,
+    private val elapsedRealtimeProvider: () -> Long,
+    private val bootCountProvider: () -> Int,
+    private val accessibilityEnabledProvider: () -> Boolean,
+    private val deviceAdminActiveProvider: () -> Boolean,
+    private val isFocusOwnedYoutubeDetoxProvider: () -> Boolean,
+    private val updateCachedDetoxStrictState: (Boolean) -> Unit,
+    private val deviceAdminIntentProvider: () -> Intent
+) {
 
-    private val appContext = context.applicationContext
-    private val prefs: SharedPreferences =
-        appContext.getSharedPreferences(DetoxTimerManager.PREFS_NAME, Context.MODE_PRIVATE)
-    private val storage = DetoxTimerManager.SharedPrefsStorage(prefs)
-    private val dpm =
-        appContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
-    private val adminComponent = ComponentName(appContext, AppDeviceAdminReceiver::class.java)
+    constructor(context: Context) : this(
+        storage = DetoxTimerManager.SharedPrefsStorage(
+            context.applicationContext.getSharedPreferences(DetoxTimerManager.PREFS_NAME, Context.MODE_PRIVATE)
+        ),
+        setStrictPref = { platform, enabled ->
+            context.applicationContext.getSharedPreferences(DetoxTimerManager.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit { putBoolean(platform.strictModeKey, enabled) }
+        },
+        elapsedRealtimeProvider = { SystemClock.elapsedRealtime() },
+        bootCountProvider = { DetoxTimerManager.getCurrentBootCount(context.applicationContext) },
+        accessibilityEnabledProvider = {
+            isAccessibilityServiceEnabled(context.applicationContext, ShortsBlockerService::class.java)
+        },
+        deviceAdminActiveProvider = {
+            val dpm = context.applicationContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+            val adminComponent = ComponentName(context.applicationContext, AppDeviceAdminReceiver::class.java)
+            dpm.isAdminActive(adminComponent)
+        },
+        isFocusOwnedYoutubeDetoxProvider = {
+            FocusEngineCoordinator.isFocusOwnedYoutubeDetox(context.applicationContext)
+        },
+        updateCachedDetoxStrictState = { active ->
+            ShortsBlockerService.updateCachedDetoxStrictState(active)
+        },
+        deviceAdminIntentProvider = {
+            val adminComponent = ComponentName(context.applicationContext, AppDeviceAdminReceiver::class.java)
+            Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent)
+                putExtra(
+                    DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                    context.applicationContext.getString(R.string.device_admin_explanation)
+                )
+            }
+        }
+    )
+
+    @Volatile
+    private var cachedBootCount: Int = -1
 
     private val _uiState = MutableStateFlow(DetoxShieldUiState())
     val uiState: StateFlow<DetoxShieldUiState> = _uiState.asStateFlow()
@@ -58,8 +99,9 @@ class DetoxShieldController(context: Context) {
     }
 
     fun refresh() {
-        val currentElapsed = SystemClock.elapsedRealtime()
-        val bootCount = DetoxTimerManager.getCurrentBootCount(appContext)
+        val currentElapsed = elapsedRealtimeProvider()
+        val bootCount = bootCountProvider()
+        cachedBootCount = bootCount
 
         val ytState = DetoxTimerManager.reconcileTimer(
             storage = storage,
@@ -79,9 +121,9 @@ class DetoxShieldController(context: Context) {
         val ytStrictEnabled = DetoxTimerManager.isStrictModeEnabled(storage, Platform.YOUTUBE)
         val igStrictEnabled = DetoxTimerManager.isStrictModeEnabled(storage, Platform.INSTAGRAM)
         val ytDetoxStrict = ytState.isActive && ytStrictEnabled &&
-            !FocusEngineCoordinator.isFocusOwnedYoutubeDetox(appContext)
+            !isFocusOwnedYoutubeDetoxProvider()
         val igDetoxStrict = igState.isActive && igStrictEnabled
-        ShortsBlockerService.updateCachedDetoxStrictState(ytDetoxStrict || igDetoxStrict)
+        updateCachedDetoxStrictState(ytDetoxStrict || igDetoxStrict)
 
         _uiState.update {
             DetoxShieldUiState(
@@ -89,18 +131,53 @@ class DetoxShieldController(context: Context) {
                 igState = igState,
                 ytStrictEnabled = ytStrictEnabled,
                 igStrictEnabled = igStrictEnabled,
-                isAccessibilityEnabled = isAccessibilityServiceEnabled(
-                    appContext,
-                    ShortsBlockerService::class.java
-                ),
-                isDeviceAdminActive = dpm.isAdminActive(adminComponent)
+                isAccessibilityEnabled = accessibilityEnabledProvider(),
+                isDeviceAdminActive = deviceAdminActiveProvider()
+            )
+        }
+    }
+
+    /**
+     * Lightweight 1-second foreground countdown tick with zero Binder IPCs (no boot-count,
+     * accessibility, or device-admin queries, and no checkpoint disk writes). Triggers a full
+     * [refresh] only when a timer expires so strict-mode caches and checkpoints reconcile once.
+     */
+    fun tickCountdown() {
+        val currentElapsed = elapsedRealtimeProvider()
+        val bootCount = cachedBootCount
+
+        val ytState = DetoxTimerManager.reconcileTimer(
+            storage = storage,
+            platform = Platform.YOUTUBE,
+            currentElapsed = currentElapsed,
+            bootCount = bootCount,
+            persistCheckpoint = false
+        )
+        val igState = DetoxTimerManager.reconcileTimer(
+            storage = storage,
+            platform = Platform.INSTAGRAM,
+            currentElapsed = currentElapsed,
+            bootCount = bootCount,
+            persistCheckpoint = false
+        )
+
+        if (ytState.justExpired || igState.justExpired) {
+            refresh()
+            return
+        }
+
+        _uiState.update { current ->
+            current.copy(
+                ytState = ytState,
+                igState = igState
             )
         }
     }
 
     fun persistCheckpoints() {
-        val currentElapsed = SystemClock.elapsedRealtime()
-        val bootCount = DetoxTimerManager.getCurrentBootCount(appContext)
+        val currentElapsed = elapsedRealtimeProvider()
+        val bootCount = bootCountProvider()
+        cachedBootCount = bootCount
         for (platform in Platform.entries) {
             DetoxTimerManager.reconcileTimer(
                 storage = storage,
@@ -114,11 +191,13 @@ class DetoxShieldController(context: Context) {
 
     fun setStrictMode(platform: Platform, enabled: Boolean) {
         if (!enabled) {
+            val bootCount = bootCountProvider()
+            cachedBootCount = bootCount
             val active = DetoxTimerManager.reconcileTimer(
                 storage = storage,
                 platform = platform,
-                currentElapsed = SystemClock.elapsedRealtime(),
-                bootCount = DetoxTimerManager.getCurrentBootCount(appContext),
+                currentElapsed = elapsedRealtimeProvider(),
+                bootCount = bootCount,
                 persistCheckpoint = false
             ).isActive
             if (active) {
@@ -126,12 +205,12 @@ class DetoxShieldController(context: Context) {
                 return
             }
         }
-        prefs.edit { putBoolean(platform.strictModeKey, enabled) }
+        setStrictPref(platform, enabled)
         refresh()
     }
 
     fun requestStartTimer(platform: Platform, durationMillis: Long): DetoxStartOutcome {
-        if (!isAccessibilityServiceEnabled(appContext, ShortsBlockerService::class.java)) {
+        if (!accessibilityEnabledProvider()) {
             refresh()
             return DetoxStartOutcome.NeedsAccessibility
         }
@@ -139,28 +218,32 @@ class DetoxShieldController(context: Context) {
             return DetoxStartOutcome.InvalidDuration
         }
         val strictEnabled = DetoxTimerManager.isStrictModeEnabled(storage, platform)
-        if (strictEnabled && !dpm.isAdminActive(adminComponent)) {
+        if (strictEnabled && !deviceAdminActiveProvider()) {
             refresh()
             return DetoxStartOutcome.NeedsDeviceAdmin
         }
+        val bootCount = bootCountProvider()
+        cachedBootCount = bootCount
         val started = DetoxTimerManager.startTimer(
             storage = storage,
             platform = platform,
             durationMillis = durationMillis,
-            currentElapsed = SystemClock.elapsedRealtime(),
-            bootCount = DetoxTimerManager.getCurrentBootCount(appContext)
+            currentElapsed = elapsedRealtimeProvider(),
+            bootCount = bootCount
         )
         refresh()
         return if (started) DetoxStartOutcome.Started else DetoxStartOutcome.InvalidDuration
     }
 
     fun startTimerDirectlyAfterAdminGranted(platform: Platform, durationMillis: Long): Boolean {
+        val bootCount = bootCountProvider()
+        cachedBootCount = bootCount
         val started = DetoxTimerManager.startTimer(
             storage = storage,
             platform = platform,
             durationMillis = durationMillis,
-            currentElapsed = SystemClock.elapsedRealtime(),
-            bootCount = DetoxTimerManager.getCurrentBootCount(appContext)
+            currentElapsed = elapsedRealtimeProvider(),
+            bootCount = bootCount
         )
         refresh()
         return started
@@ -176,16 +259,9 @@ class DetoxShieldController(context: Context) {
         refresh()
     }
 
-    fun isDeviceAdminActive(): Boolean = dpm.isAdminActive(adminComponent)
+    fun isDeviceAdminActive(): Boolean = deviceAdminActiveProvider()
 
-    fun createDeviceAdminIntent(): Intent =
-        Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-            putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent)
-            putExtra(
-                DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                appContext.getString(R.string.device_admin_explanation)
-            )
-        }
+    fun createDeviceAdminIntent(): Intent = deviceAdminIntentProvider()
 
     fun createAccessibilityIntent(): Intent =
         Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)

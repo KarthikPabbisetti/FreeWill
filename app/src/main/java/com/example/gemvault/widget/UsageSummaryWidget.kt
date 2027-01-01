@@ -54,46 +54,18 @@ class UsageSummaryWidget : GlanceAppWidget() {
             runCatching {
                 val db = GemVaultDatabase.getInstance(context)
                 val today = LocalDate.now()
-                val live = if (UsageStatsStitcher.hasUsageAccess(context)) {
-                    UsageStatsStitcher.queryAndStitchForDay(context, today)
-                } else {
-                    emptyMap()
-                }
-                if (live.isNotEmpty()) {
-                    AppCategoryClassifier.ensureDefaultsSeeded(db.appCategoryDao())
-                    val categories = db.appCategoryDao().observeAll().first().associateBy { it.packageName }
-                    var prodMs = 0L
-                    var distMs = 0L
-                    var otherMs = 0L
-                    for (entry in live.values) {
-                        when (AppCategoryClassifier.resolveBucket(entry.packageName, categories, context)) {
-                            AppBucket.PRODUCTIVE -> prodMs += entry.foregroundMs
-                            AppBucket.DISTRACTING -> distMs += entry.foregroundMs
-                            AppBucket.OTHERS -> otherMs += entry.foregroundMs
-                        }
+                loadWidgetSnapshot(
+                    readTodaySnapshots = { db.dailyUsageSnapshotDao().getForDay(today.toString()) },
+                    hasUsageAccess = { UsageStatsStitcher.hasUsageAccess(context) },
+                    queryLiveToday = { UsageStatsStitcher.queryAndStitchForDay(context, today) },
+                    resolveLiveBucket = { pkg, categories ->
+                        AppCategoryClassifier.resolveBucket(pkg, categories, context)
+                    },
+                    loadCategories = {
+                        AppCategoryClassifier.ensureDefaultsSeeded(db.appCategoryDao())
+                        db.appCategoryDao().observeAll().first().associateBy { it.packageName }
                     }
-                    UsageWidgetSnapshot(
-                        totalMs = prodMs + distMs + otherMs,
-                        productiveMs = prodMs,
-                        distractingMs = distMs,
-                        othersMs = otherMs
-                    )
-                } else {
-                    val snapshots = db.dailyUsageSnapshotDao().observeForDay(today.toString()).first()
-                    if (snapshots.isNotEmpty()) {
-                        UsageWidgetSnapshot(
-                            totalMs = snapshots.sumOf { it.foregroundMs },
-                            productiveMs = snapshots.filter { it.bucketSnapshot == AppBucket.PRODUCTIVE }
-                                .sumOf { it.foregroundMs },
-                            distractingMs = snapshots.filter { it.bucketSnapshot == AppBucket.DISTRACTING }
-                                .sumOf { it.foregroundMs },
-                            othersMs = snapshots.filter { it.bucketSnapshot == AppBucket.OTHERS }
-                                .sumOf { it.foregroundMs }
-                        )
-                    } else {
-                        UsageWidgetSnapshot(0L, 0L, 0L, 0L)
-                    }
-                }
+                )
             }.getOrElse { UsageWidgetSnapshot(0L, 0L, 0L, 0L) }
         }
 
@@ -216,12 +188,71 @@ class UsageSummaryWidget : GlanceAppWidget() {
         return bitmap
     }
 
-    private data class UsageWidgetSnapshot(
+    internal data class UsageWidgetSnapshot(
         val totalMs: Long,
         val productiveMs: Long,
         val distractingMs: Long,
         val othersMs: Long
     )
+
+    companion object {
+        internal suspend fun loadWidgetSnapshot(
+            readTodaySnapshots: suspend () -> List<com.example.gemvault.data.local.entity.DailyUsageSnapshotEntity>,
+            hasUsageAccess: () -> Boolean,
+            queryLiveToday: () -> Map<String, com.example.gemvault.data.usage.StitchedPackageUsage>,
+            resolveLiveBucket: (String, Map<String, com.example.gemvault.data.local.entity.AppCategoryEntity>) -> AppBucket,
+            loadCategories: suspend () -> Map<String, com.example.gemvault.data.local.entity.AppCategoryEntity>
+        ): UsageWidgetSnapshot {
+            val snapshots = readTodaySnapshots()
+            if (snapshots.isNotEmpty()) {
+                var totalMs = 0L
+                var prodMs = 0L
+                var distMs = 0L
+                var otherMs = 0L
+                for (snap in snapshots) {
+                    totalMs += snap.foregroundMs
+                    when (snap.bucketSnapshot) {
+                        AppBucket.PRODUCTIVE -> prodMs += snap.foregroundMs
+                        AppBucket.DISTRACTING -> distMs += snap.foregroundMs
+                        AppBucket.OTHERS -> otherMs += snap.foregroundMs
+                    }
+                }
+                return UsageWidgetSnapshot(
+                    totalMs = totalMs,
+                    productiveMs = prodMs,
+                    distractingMs = distMs,
+                    othersMs = otherMs
+                )
+            }
+
+            if (!hasUsageAccess()) {
+                return UsageWidgetSnapshot(0L, 0L, 0L, 0L)
+            }
+
+            val live = queryLiveToday()
+            if (live.isEmpty()) {
+                return UsageWidgetSnapshot(0L, 0L, 0L, 0L)
+            }
+
+            val categories = loadCategories()
+            var prodMs = 0L
+            var distMs = 0L
+            var otherMs = 0L
+            for (entry in live.values) {
+                when (resolveLiveBucket(entry.packageName, categories)) {
+                    AppBucket.PRODUCTIVE -> prodMs += entry.foregroundMs
+                    AppBucket.DISTRACTING -> distMs += entry.foregroundMs
+                    AppBucket.OTHERS -> otherMs += entry.foregroundMs
+                }
+            }
+            return UsageWidgetSnapshot(
+                totalMs = prodMs + distMs + otherMs,
+                productiveMs = prodMs,
+                distractingMs = distMs,
+                othersMs = otherMs
+            )
+        }
+    }
 }
 
 class UsageSummaryWidgetReceiver : GlanceAppWidgetReceiver() {

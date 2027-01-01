@@ -21,6 +21,9 @@ interface DailyUsageSnapshotDao {
     @Query("SELECT * FROM daily_usage_snapshots WHERE dayKey = :dayKey ORDER BY foregroundMs DESC")
     fun observeForDay(dayKey: String): Flow<List<DailyUsageSnapshotEntity>>
 
+    @Query("SELECT * FROM daily_usage_snapshots WHERE dayKey = :dayKey ORDER BY foregroundMs DESC")
+    suspend fun getForDay(dayKey: String): List<DailyUsageSnapshotEntity>
+
     @Query("SELECT * FROM daily_usage_snapshots WHERE dayKey = :dayKey AND packageName = :packageName")
     suspend fun getSnapshot(dayKey: String, packageName: String): DailyUsageSnapshotEntity?
 
@@ -38,6 +41,12 @@ interface DailyUsageSnapshotDao {
             "WHERE dayKey BETWEEN :startDayKey AND :endDayKey ORDER BY dayKey ASC, foregroundMs DESC"
     )
     fun observeBetweenDays(startDayKey: String, endDayKey: String): Flow<List<DailyUsageSnapshotEntity>>
+
+    @Query(
+        "SELECT * FROM daily_usage_snapshots " +
+            "WHERE dayKey BETWEEN :startDayKey AND :endDayKey ORDER BY dayKey ASC, foregroundMs DESC"
+    )
+    suspend fun getBetweenDays(startDayKey: String, endDayKey: String): List<DailyUsageSnapshotEntity>
 
     @Query(
         "INSERT INTO daily_usage_snapshots " +

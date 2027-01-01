@@ -75,22 +75,23 @@ fun StreakCalendarView(
     val today = remember(uiState.todayDayKey) {
         runCatching { LocalDate.parse(uiState.todayDayKey) }.getOrElse { LocalDate.now() }
     }
-    val todayRecord = remember(uiState.allStreaks, today) {
-        uiState.allStreaks.firstOrNull { it.dayKey == today.toString() }
+    val todayRecord = remember(uiState.recentStreaks, today) {
+        uiState.recentStreaks.firstOrNull { it.dayKey == today.toString() }
     }
-    val recordMap = remember(uiState.allStreaks) {
-        uiState.allStreaks.associateBy { it.dayKey }
+    val recordMap = remember(uiState.recentStreaks) {
+        uiState.recentStreaks.associateBy { it.dayKey }
     }
 
-    val bestStreak = remember(uiState.allStreaks, uiState.currentStreakCount) {
+    val bestStreak = remember(uiState.recentStreaks, uiState.currentStreakCount, uiState.bestStreakCount) {
         maxOf(
             uiState.currentStreakCount,
-            uiState.allStreaks.maxOfOrNull { it.currentStreakCount } ?: 0
+            uiState.bestStreakCount,
+            uiState.recentStreaks.maxOfOrNull { it.currentStreakCount } ?: 0
         )
     }
 
     val weekStart = remember(today) { today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) }
-    val freezesUsedThisWeek = remember(uiState.allStreaks, weekStart) {
+    val freezesUsedThisWeek = remember(recordMap, weekStart) {
         (0..6).count { offset ->
             recordMap[weekStart.plusDays(offset.toLong()).toString()]?.freezeUsed == true
         }

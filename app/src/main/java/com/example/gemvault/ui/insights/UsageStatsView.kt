@@ -89,7 +89,7 @@ import com.example.gemvault.ui.blocks.SheetDragHandle
 import com.example.gemvault.ui.common.AppIconBadge
 import com.example.gemvault.ui.common.formatCompactDurationMs
 import com.example.gemvault.ui.common.formatCompactMinutes
-import com.example.gemvault.ui.common.resolveAppDisplayName
+import com.example.gemvault.ui.common.formatFallbackAppLabel
 import com.example.gemvault.ui.theme.GemVaultNumericStyles
 import com.example.gemvault.ui.theme.GemVaultPalette
 import com.example.gemvault.ui.theme.GemVaultPrimaryPillButton
@@ -244,7 +244,7 @@ fun UsageStatsView(
 
     val limitsByPkg = remember(uiState.appLimits) { uiState.appLimits.associateBy { it.packageName } }
 
-    // Aggregate app rows for Daily or Weekly (avg over active days in week)
+    // Aggregate app rows for Daily or Weekly (avg over active days in week) without searchQuery key
     val allCategorizedRows = remember(
         activeRangeTab,
         selectedDate,
@@ -253,9 +253,9 @@ fun UsageStatsView(
         snapshotsByDay,
         uiState.installedApps,
         uiState.appCategories,
+        uiState.appMetadataIndex,
         limitsByPkg,
-        activeFilter,
-        searchQuery
+        activeFilter
     ) {
         val rawUsageByPkg = LinkedHashMap<String, Pair<Long, Int>>() // pkg -> (totalMs, launchCount)
         if (activeRangeTab == UsageRangeTab.DAILY) {
@@ -284,15 +284,17 @@ fun UsageStatsView(
         rawUsageByPkg.keys.forEach { candidatePackages.add(it) }
         uiState.installedApps.forEach { candidatePackages.add(it.packageName) }
 
-        val q = searchQuery.trim().lowercase(Locale.ROOT)
         candidatePackages.mapNotNull { pkg ->
             val usagePair = rawUsageByPkg[pkg]
             val displayMs = usagePair?.first ?: 0L
             val launches = usagePair?.second ?: 0
 
-            val appName = installedLabelByPkg[pkg] ?: resolveAppDisplayName(context, pkg)
+            val indexed = uiState.appMetadataIndex[pkg]
+            val appName = indexed?.label ?: installedLabelByPkg[pkg] ?: formatFallbackAppLabel(pkg)
             val cat = uiState.appCategories[pkg]
-            val bucket = cat?.bucket ?: AppCategoryClassifier.resolveBucket(pkg, uiState.appCategories, context)
+            val bucket = cat?.bucket
+                ?: indexed?.bucket
+                ?: AppCategoryClassifier.resolveBucketFromCategory(pkg, uiState.appCategories)
 
             val matchesFilter = when (activeFilter) {
                 UsageFilterCategory.ALL -> true
@@ -301,13 +303,6 @@ fun UsageStatsView(
                 UsageFilterCategory.OTHERS -> bucket == AppBucket.OTHERS
             }
             if (!matchesFilter) return@mapNotNull null
-
-            if (q.isNotEmpty() &&
-                !appName.lowercase(Locale.ROOT).contains(q) &&
-                !pkg.lowercase(Locale.ROOT).contains(q)
-            ) {
-                return@mapNotNull null
-            }
 
             val isDual = UsageAnalyticsCalculator.supportsDualStudyCategories(pkg) &&
                 bucket != AppBucket.OTHERS
@@ -329,8 +324,20 @@ fun UsageStatsView(
         }
     }
 
-    val activeUsageRows = remember(allCategorizedRows) {
-        allCategorizedRows
+    val filteredCategorizedRows = remember(allCategorizedRows, searchQuery) {
+        val q = searchQuery.trim().lowercase(Locale.ROOT)
+        if (q.isEmpty()) {
+            allCategorizedRows
+        } else {
+            allCategorizedRows.filter { row ->
+                row.appName.lowercase(Locale.ROOT).contains(q) ||
+                    row.packageName.lowercase(Locale.ROOT).contains(q)
+            }
+        }
+    }
+
+    val activeUsageRows = remember(filteredCategorizedRows) {
+        filteredCategorizedRows
             .filter { it.displayMs >= 60_000L }
             .sortedWith(
                 compareByDescending<AppUsageRowUi> { it.displayMs }
@@ -338,8 +345,8 @@ fun UsageStatsView(
             )
     }
 
-    val zeroUsageRows = remember(allCategorizedRows) {
-        allCategorizedRows
+    val zeroUsageRows = remember(filteredCategorizedRows) {
+        filteredCategorizedRows
             .filter { it.displayMs < 60_000L }
             .sortedBy { it.appName.lowercase(Locale.ROOT) }
     }

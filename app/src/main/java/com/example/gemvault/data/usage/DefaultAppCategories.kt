@@ -177,36 +177,20 @@ object AppCategoryClassifier {
             lower.contains("clockpackage")
     }
 
-    fun resolveBucket(
+    fun resolveBucketFromCategory(
         packageName: String,
         dbCategories: Map<String, AppCategoryEntity>,
-        context: Context? = null
+        appCategory: Int = ApplicationInfo.CATEGORY_UNDEFINED
     ): AppBucket {
         dbCategories[packageName]?.let { return it.bucket }
         if (packageName in DISTRACTING_PACKAGES) return AppBucket.DISTRACTING
         if (packageName in PRODUCTIVE_PACKAGES) return AppBucket.PRODUCTIVE
 
-        if (context != null) {
-            val appInfo = runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    context.packageManager.getApplicationInfo(
-                        packageName,
-                        PackageManager.ApplicationInfoFlags.of(0)
-                    )
-                } else {
-                    @Suppress("DEPRECATION")
-                    context.packageManager.getApplicationInfo(packageName, 0)
-                }
-            }.getOrNull()
-
-            if (appInfo != null) {
-                when (appInfo.category) {
-                    ApplicationInfo.CATEGORY_GAME,
-                    ApplicationInfo.CATEGORY_SOCIAL,
-                    ApplicationInfo.CATEGORY_VIDEO -> return AppBucket.DISTRACTING
-                    ApplicationInfo.CATEGORY_PRODUCTIVITY -> return AppBucket.PRODUCTIVE
-                }
-            }
+        when (appCategory) {
+            ApplicationInfo.CATEGORY_GAME,
+            ApplicationInfo.CATEGORY_SOCIAL,
+            ApplicationInfo.CATEGORY_VIDEO -> return AppBucket.DISTRACTING
+            ApplicationInfo.CATEGORY_PRODUCTIVITY -> return AppBucket.PRODUCTIVE
         }
 
         val lower = packageName.lowercase(Locale.ROOT)
@@ -227,5 +211,37 @@ object AppCategoryClassifier {
                 lower.contains("khan") -> AppBucket.PRODUCTIVE
             else -> AppBucket.OTHERS
         }
+    }
+
+    fun resolveBucket(
+        packageName: String,
+        dbCategories: Map<String, AppCategoryEntity>,
+        context: Context? = null
+    ): AppBucket {
+        dbCategories[packageName]?.let { return it.bucket }
+        if (packageName in DISTRACTING_PACKAGES) return AppBucket.DISTRACTING
+        if (packageName in PRODUCTIVE_PACKAGES) return AppBucket.PRODUCTIVE
+
+        val appCategory = if (context != null) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    context.packageManager.getApplicationInfo(
+                        packageName,
+                        PackageManager.ApplicationInfoFlags.of(0)
+                    ).category
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.packageManager.getApplicationInfo(packageName, 0).category
+                }
+            }.getOrDefault(ApplicationInfo.CATEGORY_UNDEFINED)
+        } else {
+            ApplicationInfo.CATEGORY_UNDEFINED
+        }
+
+        return resolveBucketFromCategory(
+            packageName = packageName,
+            dbCategories = dbCategories,
+            appCategory = appCategory
+        )
     }
 }

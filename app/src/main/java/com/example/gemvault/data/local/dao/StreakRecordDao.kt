@@ -47,6 +47,9 @@ interface StreakRecordDao {
     @Query("SELECT * FROM streak_records ORDER BY dayKey DESC LIMIT :limit")
     fun observeRecent(limit: Int = 30): Flow<List<StreakRecordEntity>>
 
+    @Query("SELECT COALESCE(MAX(currentStreakCount), 0) FROM streak_records")
+    fun observeBestStreak(): Flow<Int>
+
     @Query("SELECT * FROM streak_records WHERE dayKey LIKE :yearMonthPrefix || '%' ORDER BY dayKey ASC")
     fun observeForMonth(yearMonthPrefix: String): Flow<List<StreakRecordEntity>>
 

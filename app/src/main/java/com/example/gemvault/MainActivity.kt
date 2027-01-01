@@ -208,7 +208,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(isResumed, uiState.detoxState.anyTimerActive) {
                 while (isResumed && uiState.detoxState.anyTimerActive) {
                     delay(1000L)
-                    viewModel.refreshEnvironmentAndDetox()
+                    viewModel.tickDetoxTimers()
                 }
             }
 

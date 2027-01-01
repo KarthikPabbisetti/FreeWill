@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -246,56 +247,84 @@ fun GemVaultRootShell(
             )
         }
 
-        // Full-screen Active Focus Mode overlay; bottom bar is hidden while active
-        val activeRuntime = uiState.activeFocusRuntime
-        AnimatedVisibility(
-            visible = activeRuntime != null && currentDestination?.route != ROUTE_SERVICE_HEALTH,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
-            if (activeRuntime != null) {
-                ActiveFocusScreen(
-                    runtimeState = activeRuntime,
-                    tags = uiState.tags,
-                    installedApps = uiState.installedApps,
-                    selectedFocusThemeId = uiState.userPreferences.selectedFocusWallpaperId,
-                    selectedAudioId = uiState.userPreferences.selectedAudioId,
-                    audioVolume = uiState.userPreferences.ambientAudioVolume,
-                    hasDndPermission = uiState.hasDndPermission,
-                    hasDeviceAdmin = uiState.detoxState.isDeviceAdminActive,
-                    hasAccessibility = uiState.detoxState.isAccessibilityEnabled,
-                    blockSplitScreen = uiState.userPreferences.strictBlockSplitScreen,
-                    blockFloatingWindow = uiState.userPreferences.strictBlockFloatingWindow,
-                    studyHomeAllowedPackages = uiState.userPreferences.studyHomeAllowedPackages,
-                    onSelectTag = viewModel::selectFocusTag,
-                    onCreateTag = viewModel::createAndSelectFocusTag,
-                    onSelectFocusTheme = viewModel::setFocusWallpaperTheme,
-                    onSelectAudioTrack = viewModel::selectAmbientTrack,
-                    onAudioVolumeChange = viewModel::setAmbientAudioVolume,
-                    onTogglePause = viewModel::togglePauseFocusSession,
-                    onTakeBreak = viewModel::takeBreakFocusSession,
-                    onEndBreak = viewModel::endBreakFocusSession,
-                    onStopEarlyOrComplete = viewModel::stopFocusSession,
-                    onUpdateLiveUltraFocus = viewModel::updateActiveUltraFocus,
-                    onUpdateLiveStudyHomePackages = viewModel::updateLiveStudyHomePackages,
-                    onToggleBlockSplitScreen = viewModel::setStrictBlockSplitScreen,
-                    onToggleBlockFloatingWindow = viewModel::setStrictBlockFloatingWindow,
-                    onToggleUninstallProtectionPref = { enabled ->
-                        if (enabled && !uiState.detoxState.isDeviceAdminActive) {
-                            onEnableUninstallProtectionWithAdmin()
-                        } else {
-                            viewModel.setStrictBlockUninstall(enabled)
-                        }
-                    },
-                    onRequestDndPermission = onRequestDndPermission,
-                    onRequestDeviceAdmin = onRequestDeviceAdmin,
-                    onRequestAccessibility = onOpenAccessibilitySettings,
-                    onOpenServiceHealth = {
-                        navController.navigate(ROUTE_SERVICE_HEALTH) { launchSingleTop = true }
-                    },
-                    onLaunchAllowedApp = onLaunchAllowedApp
-                )
-            }
+        // Full-screen Active Focus Mode overlay; bottom bar is hidden while active.
+        // High-frequency 500ms focus ticks are collected strictly inside ActiveFocusOverlay
+        // so unrelated tabs do not recompose.
+        ActiveFocusOverlay(
+            uiState = uiState,
+            viewModel = viewModel,
+            isHiddenForServiceHealth = currentDestination?.route == ROUTE_SERVICE_HEALTH,
+            onRequestDndPermission = onRequestDndPermission,
+            onRequestDeviceAdmin = onRequestDeviceAdmin,
+            onEnableUninstallProtectionWithAdmin = onEnableUninstallProtectionWithAdmin,
+            onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+            onOpenServiceHealth = {
+                navController.navigate(ROUTE_SERVICE_HEALTH) { launchSingleTop = true }
+            },
+            onLaunchAllowedApp = onLaunchAllowedApp
+        )
+    }
+}
+
+@Composable
+private fun ActiveFocusOverlay(
+    uiState: GemVaultAppUiState,
+    viewModel: GemVaultViewModel,
+    isHiddenForServiceHealth: Boolean,
+    onRequestDndPermission: () -> Unit,
+    onRequestDeviceAdmin: () -> Unit,
+    onEnableUninstallProtectionWithAdmin: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    onOpenServiceHealth: () -> Unit,
+    onLaunchAllowedApp: (String) -> Unit
+) {
+    val activeRuntime by viewModel.focusRuntimeState.collectAsStateWithLifecycle()
+    AnimatedVisibility(
+        visible = activeRuntime != null && !isHiddenForServiceHealth,
+        enter = fadeIn(),
+        exit = fadeOut()
+    ) {
+        val currentRuntime = activeRuntime
+        if (currentRuntime != null) {
+            ActiveFocusScreen(
+                runtimeState = currentRuntime,
+                tags = uiState.tags,
+                installedApps = uiState.installedApps,
+                selectedFocusThemeId = uiState.userPreferences.selectedFocusWallpaperId,
+                selectedAudioId = uiState.userPreferences.selectedAudioId,
+                audioVolume = uiState.userPreferences.ambientAudioVolume,
+                hasDndPermission = uiState.hasDndPermission,
+                hasDeviceAdmin = uiState.detoxState.isDeviceAdminActive,
+                hasAccessibility = uiState.detoxState.isAccessibilityEnabled,
+                blockSplitScreen = uiState.userPreferences.strictBlockSplitScreen,
+                blockFloatingWindow = uiState.userPreferences.strictBlockFloatingWindow,
+                studyHomeAllowedPackages = uiState.userPreferences.studyHomeAllowedPackages,
+                onSelectTag = viewModel::selectFocusTag,
+                onCreateTag = viewModel::createAndSelectFocusTag,
+                onSelectFocusTheme = viewModel::setFocusWallpaperTheme,
+                onSelectAudioTrack = viewModel::selectAmbientTrack,
+                onAudioVolumeChange = viewModel::setAmbientAudioVolume,
+                onTogglePause = viewModel::togglePauseFocusSession,
+                onTakeBreak = viewModel::takeBreakFocusSession,
+                onEndBreak = viewModel::endBreakFocusSession,
+                onStopEarlyOrComplete = viewModel::stopFocusSession,
+                onUpdateLiveUltraFocus = viewModel::updateActiveUltraFocus,
+                onUpdateLiveStudyHomePackages = viewModel::updateLiveStudyHomePackages,
+                onToggleBlockSplitScreen = viewModel::setStrictBlockSplitScreen,
+                onToggleBlockFloatingWindow = viewModel::setStrictBlockFloatingWindow,
+                onToggleUninstallProtectionPref = { enabled ->
+                    if (enabled && !uiState.detoxState.isDeviceAdminActive) {
+                        onEnableUninstallProtectionWithAdmin()
+                    } else {
+                        viewModel.setStrictBlockUninstall(enabled)
+                    }
+                },
+                onRequestDndPermission = onRequestDndPermission,
+                onRequestDeviceAdmin = onRequestDeviceAdmin,
+                onRequestAccessibility = onOpenAccessibilitySettings,
+                onOpenServiceHealth = onOpenServiceHealth,
+                onLaunchAllowedApp = onLaunchAllowedApp
+            )
         }
     }
 }
@@ -342,6 +371,7 @@ private fun GemVaultNavHost(
         composable(GemVaultTab.Focus.route) {
             FocusHomeScreen(
                 uiState = uiState,
+                focusRuntimeState = viewModel.focusRuntimeState,
                 onNavigateToInsights = { onNavigateToTab(GemVaultTab.Insights) },
                 onOpenScreenTimeStats = onOpenUsageStats,
                 onNavigateToSchedule = { onNavigateToTab(GemVaultTab.Schedule) },
@@ -460,6 +490,7 @@ private fun GemVaultNavHost(
         composable(GemVaultTab.Blocks.route) {
             BlocksScreen(
                 uiState = uiState,
+                detoxCountdownState = viewModel.detoxCountdownState,
                 onOpenAccessibilitySettings = onOpenAccessibilitySettings,
                 onSetDetoxStrictMode = viewModel::setDetoxStrictMode,
                 onStartDetoxTimer = onRequestStartDetoxTimer,

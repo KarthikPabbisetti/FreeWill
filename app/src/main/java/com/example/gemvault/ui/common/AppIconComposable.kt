@@ -80,12 +80,15 @@ private object AppIconCache {
     }
 }
 
+fun formatFallbackAppLabel(packageName: String): String =
+    packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+
 fun resolveAppDisplayName(context: Context, packageName: String): String {
     val pm = context.packageManager
     val info = runCatching { pm.getApplicationInfo(packageName, 0) }.getOrNull()
     val label = info?.let { pm.getApplicationLabel(it)?.toString() }
     if (!label.isNullOrBlank()) return label
-    return packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+    return formatFallbackAppLabel(packageName)
 }
 
 @Composable

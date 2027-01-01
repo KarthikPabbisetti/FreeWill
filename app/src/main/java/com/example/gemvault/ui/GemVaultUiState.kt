@@ -12,10 +12,16 @@ import com.example.gemvault.data.local.entity.ShortFormRuleEntity
 import com.example.gemvault.data.local.entity.StreakRecordEntity
 import com.example.gemvault.data.local.entity.WebsiteRuleEntity
 import com.example.gemvault.data.local.entity.YtChannelWhitelistEntity
+import com.example.gemvault.data.local.model.AppBucket
 import com.example.gemvault.focus.FocusRuntimeState
 import com.example.gemvault.focus.InstalledAppItem
 import com.example.gemvault.focus.StartFocusLauncherState
 import com.example.gemvault.health.ServiceHealthSnapshot
+
+data class IndexedAppMetadata(
+    val label: String,
+    val bucket: AppBucket
+)
 
 data class ScreenTimeSummary(
     val totalMs: Long = 0L,
@@ -36,6 +42,7 @@ data class GemVaultAppUiState(
     val todayDayKey: String = "",
     val focusedTodayMs: Long = 0L,
     val currentStreakCount: Int = 0,
+    val bestStreakCount: Int = 0,
     val tags: List<FocusTagEntity> = emptyList(),
     val schedules: List<ScheduleEntity> = emptyList(),
     val upcomingSchedule: ScheduleEntity? = null,
@@ -45,6 +52,7 @@ data class GemVaultAppUiState(
     val recentUsageSnapshots: List<DailyUsageSnapshotEntity> = emptyList(),
     val isSyncingUsage: Boolean = false,
     val appCategories: Map<String, AppCategoryEntity> = emptyMap(),
+    val appMetadataIndex: Map<String, IndexedAppMetadata> = emptyMap(),
     val appLimits: List<AppLimitEntity> = emptyList(),
     val recentFocusSessions: List<FocusSessionEntity> = emptyList(),
     val completedSessionsHistory: List<FocusSessionEntity> = emptyList(),
@@ -61,22 +69,26 @@ data class GemVaultAppUiState(
     val hasExactAlarmPermission: Boolean = true,
     val isIgnoringBatteryOptimizations: Boolean = true,
     val activeFocusRuntime: FocusRuntimeState? = null,
+    val isFocusModeActive: Boolean = activeFocusRuntime != null,
     val detoxState: DetoxShieldUiState = DetoxShieldUiState(),
     val isStrictModeActiveNow: Boolean = false,
     val focusLauncherState: StartFocusLauncherState = StartFocusLauncherState(),
     val serviceHealth: ServiceHealthSnapshot? = null
 ) {
-    val isFocusModeActive: Boolean get() = activeFocusRuntime != null
-
     val dailyGoalMs: Long get() = userPreferences.dailyFocusGoalMinutes.toLong() * 60_000L
 
+    fun totalFocusedTodayMsWith(runtime: FocusRuntimeState? = activeFocusRuntime): Long =
+        focusedTodayMs + (runtime?.totalFocusElapsedMs ?: 0L)
+
+    fun dailyGoalProgressWith(runtime: FocusRuntimeState? = activeFocusRuntime): Float {
+        val totalMs = totalFocusedTodayMsWith(runtime)
+        val goal = dailyGoalMs
+        return if (goal <= 0L) 0f else (totalMs.toFloat() / goal.toFloat()).coerceIn(0f, 1f)
+    }
+
     val totalFocusedTodayMs: Long
-        get() = focusedTodayMs + (activeFocusRuntime?.totalFocusElapsedMs ?: 0L)
+        get() = totalFocusedTodayMsWith(activeFocusRuntime)
 
     val dailyGoalProgress: Float
-        get() {
-            val totalMs = totalFocusedTodayMs
-            val goal = dailyGoalMs
-            return if (goal <= 0L) 0f else (totalMs.toFloat() / goal.toFloat()).coerceIn(0f, 1f)
-        }
+        get() = dailyGoalProgressWith(activeFocusRuntime)
 }
